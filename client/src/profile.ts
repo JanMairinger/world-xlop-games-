@@ -3,7 +3,7 @@ export type Profile = {
 };
 type Companion = {
   id: string; name: string; model: string; personality: string; avatar: string;
-  paused: boolean; sharing: boolean; connected: boolean; paired?: boolean;
+  paused: boolean; sharing: boolean; connected: boolean; paired?: boolean; autonomy_enabled?: boolean;
 };
 
 class ApiError extends Error {
@@ -69,6 +69,12 @@ export function mountProfile(handlers: {
     button('ai-pair').disabled = busy || !companion;
     button('ai-disconnect').disabled = busy || !companion;
     button('ai-revoke').disabled = busy || !companion;
+    const autonomy = companion?.autonomy_enabled;
+    el('[data-testid=ai-autonomy-row]').hidden = typeof autonomy !== 'boolean';
+    const toggle = button('ai-autonomy-toggle');
+    toggle.disabled = busy || typeof autonomy !== 'boolean';
+    toggle.textContent = autonomy ? 'Zastavit autonomii' : 'Povolit autonomii';
+    el('[data-testid=ai-autonomy-status]').textContent = autonomy ? 'Povolena' : 'Vypnuta';
   }
 
   function clearPairing() {
@@ -257,6 +263,14 @@ export function mountProfile(handlers: {
       showCompanion();
       status('Nastavení AI uloženo.');
     }, 'Nastavení AI se nepodařilo uložit. Zkontroluj údaje.');
+  });
+  button('ai-autonomy-toggle').addEventListener('click', () => {
+    if (busy || typeof companion?.autonomy_enabled !== 'boolean') return;
+    const enabled = !companion.autonomy_enabled;
+    void task(async () => {
+      companion = (await api<{companion: Companion}>('/companion/autonomy', 'PUT', { enabled })).companion;
+      status(enabled ? 'Autonomie povolena.' : 'Autonomie zastavena.');
+    }, 'Autonomii se nepodařilo změnit. Zkus to znovu.');
   });
   button('ai-pair').addEventListener('click', () => void task(async () => {
     clearPairing();

@@ -71,10 +71,11 @@ class LiveHallucinationAcceptance(unittest.TestCase):
                                          ("pending", actor, "legend"))
                         self.assertTrue(1 <= len(entry["title"]) <= 60 and 1 <= len(entry["text"]) <= 360)
                         admin.success("POST", f"{PREFIX}/lore/{entry['id']}/review", {"decision": "approved"})
+                        owner.success("PUT", "/companion/autonomy", {"enabled": True})
                         wait_message(world, "players", when=lambda p: (
                             (found := peer(p, actor)) is not None
                             and (found["x"], found["y"]) != (initial["x"], initial["y"])
-                        ), timeout=28)
+                        ), timeout=100)
                         owner.success("POST", "/companion/revoke")
                         await_present(world, actor, False)
                         self.assertEqual(process.wait(timeout=8), 3)

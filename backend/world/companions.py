@@ -27,6 +27,8 @@ CLOSE_PROTOCOL = 4400
 CLOSE_LEASE = 4403
 CLOSE_RETRY = 1013
 BRIDGE_V2 = "xlop.bridge.v2"
+BRIDGE_V3 = "xlop.bridge.v3"
+AUTH_REFRESH = 15
 MAX_ACTIONS = 12
 ACTION_WINDOW = 60.0
 AVATARS = frozenset({"ember", "moss", "moon"})
@@ -121,6 +123,14 @@ def _optional_context_text(value, limit, fallback):
 
 def _validate_v2_proposal(data, request_id, mode, context):
     a = data["action"]  # callers check the frame envelope before this
+    if mode == "goal":
+        if a == {"type": "idle"}:
+            return a
+        if (isinstance(a, dict) and set(a) == {"type", "goal_id"} and a["type"] == "goal"
+                and isinstance(a["goal_id"], str)
+                and a["goal_id"] in {choice["id"] for choice in context["choices"]}):
+            return a
+        raise ValueError("Not a permitted goal")
     if mode != "lore":
         action = validate_proposal(data, request_id)
         if mode == "dialogue" and action["type"] not in {"idle", "chat"}:
@@ -156,13 +166,17 @@ class Active:
     actor: dict
     enhanced: bool = False
     stop: asyncio.Event = field(default_factory=asyncio.Event)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    life_state: object = None
+    life_enabled: bool = False
+    life_epoch: int = 0
 
 
 class CompanionService:
-    def __init__(self, store, identity, origins, on_actor, world_name, imagination=None):
+    def __init__(self, store, identity, origins, on_actor, world_name, imagination=None, life=None):
         self.store, self.identity, self.origins = store, identity, origins
         self.on_actor, self.world_name = on_actor, world_name
-        self.imagination = imagination
+        self.imagination, self.life = imagination, life
         # The authoritative server is a single worker. This lock serializes
         # policy, token changes and actor execution across all entry points.
         self.lock = asyncio.Lock()
@@ -174,6 +188,7 @@ class CompanionService:
         self.router = APIRouter(prefix="/api/v1")
         self.router.add_api_route("/companion", self.get, methods=["GET"])
         self.router.add_api_route("/companion", self.put, methods=["PUT"])
+        self.router.add_api_route("/companion/autonomy", self.autonomy, methods=["PUT"])
         self.router.add_api_route("/companion/pair", self.pair, methods=["POST"])
         self.router.add_api_route("/companion/revoke", self.revoke, methods=["POST"])
         self.router.add_api_route("/companion/disconnect", self.disconnect, methods=["POST"])
@@ -198,6 +213,9 @@ class CompanionService:
                     lease_hash char(64) UNIQUE,
                     lease_expiry timestamptz
                 )
+            """)
+            await conn.execute("""
+                ALTER TABLE xlop_companion ADD COLUMN IF NOT EXISTS autonomy_enabled boolean NOT NULL DEFAULT false
             """)
 
     async def _profile(self, request: Request):
@@ -241,7 +259,7 @@ class CompanionService:
     def _public(self, row):
         if row is None:
             return None
-        return {key: row[key] for key in ("name", "model", "personality", "avatar", "paused", "sharing")} | {
+        return {key: row[key] for key in ("name", "model", "personality", "avatar", "paused", "sharing", "autonomy_enabled")} | {
             "id": str(row["id"]), "connected": bool(row.get("lease_active", False)) and str(row["id"]) in self.active,
             "paired": bool(row.get("lease_active", False)),
         }
@@ -251,6 +269,12 @@ class CompanionService:
         return {key: row[key] for key in ("name", "model", "personality", "avatar")} | {
             "id": str(row["id"]), "ownerId": str(row["owner_id"]), "worldId": str(row["world_id"]), "kind": "ai",
         }
+
+    def _live_actor(self, row, enhanced):
+        actor = self._actor(row)
+        if enhanced:
+            actor["role"] = self.imagination._role(actor["id"], actor["ownerId"])
+        return actor
 
     async def _stop(self, key):
         current = self.active.pop(key, None)
@@ -314,6 +338,40 @@ class CompanionService:
                 await self._stop(str(row["id"]))
         return {"companion": self._public(row)}
 
+    async def autonomy(self, request: Request):
+        profile = await self._profile(request)
+        body = await self._body(request)
+        if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+            raise HTTPException(422, "Invalid autonomy setting")
+        async with self.lock:
+            async with await self.store.connect() as conn:
+                existing = await self._owner_row(conn, profile)
+                if existing is None or self.life is None:
+                    raise HTTPException(404, "Create a companion first")
+                enabled = body["enabled"]
+                if enabled != existing["autonomy_enabled"]:
+                    await conn.execute("""
+                        UPDATE xlop_companion SET autonomy_enabled=%s WHERE id=%s AND world_id=%s
+                    """, (enabled, existing["id"], profile["worldId"]))
+                    if not enabled:
+                        await conn.execute("""
+                            UPDATE xlop_life_state SET goal=NULL,cycle=NULL,lore_site=NULL
+                            WHERE actor_id=%s AND world_id=%s
+                        """, (existing["id"], profile["worldId"]))
+                row = await self._owner_row(conn, profile)
+            key = str(row["id"])
+            current = self.active.get(key)
+            if current is not None and current.life_state is not None and enabled != current.life_enabled:
+                current.life_enabled = enabled
+                current.life_epoch += 1
+                if not enabled:
+                    state = current.life_state
+                    state.goal = state.cycle = state.lore_site = None
+                    state.blocked = 0
+                    await self.life.view(current.actor, state, running=False)
+                current.wake.set()
+        return {"companion": self._public(row)}
+
     async def pair(self, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         profile = await self._profile(request)
@@ -346,8 +404,13 @@ class CompanionService:
                 if row is None:
                     raise HTTPException(404, "Create a companion first")
                 if revoke:
-                    await conn.execute("""UPDATE xlop_companion SET paused=true,
+                    await conn.execute("""UPDATE xlop_companion SET paused=true,autonomy_enabled=false,
                         pair_hash=NULL,pair_expiry=NULL,lease_hash=NULL,lease_expiry=NULL WHERE id=%s""", (row["id"],))
+                    if self.life is not None:
+                        await conn.execute("""
+                            UPDATE xlop_life_state SET goal=NULL,cycle=NULL,lore_site=NULL
+                            WHERE actor_id=%s AND world_id=%s
+                        """, (row["id"], profile["worldId"]))
                 else:
                     await conn.execute("UPDATE xlop_companion SET paused=true WHERE id=%s", (row["id"],))
                 row = await self._owner_row(conn, profile)
@@ -440,7 +503,9 @@ class CompanionService:
         token_hash = _digest(raw)
         current, key = None, None
         accepted = False
-        enhanced = self.imagination is not None and BRIDGE_V2 in ws.scope.get("subprotocols", ())
+        protocols = ws.scope.get("subprotocols", ())
+        v3 = self.life is not None and BRIDGE_V3 in protocols
+        enhanced = self.imagination is not None and (v3 or BRIDGE_V2 in protocols)
         job = None
         close_code = CLOSE_LEASE
         try:
@@ -456,23 +521,29 @@ class CompanionService:
                 if len(self.active) >= MAX_ONLINE:
                     await self._unavailable(ws, 503, "World bridge capacity reached")
                     return
-                actor = self._actor(row)
-                context = await self.on_actor(actor, {"type": "connect"})
+                actor = self._live_actor(row, enhanced)
+                state = await self.life.load(actor) if v3 else None
+                context = await self.on_actor(actor, {"type": "connect"} | (
+                    {"x": state.x, "y": state.y} if state else {}))
                 if context is None:
                     await self._unavailable(ws, 503, "World temporarily unavailable")
                     return
-                current = Active(actor, enhanced=enhanced)
+                current = Active(actor, enhanced=enhanced, life_state=state,
+                                 life_enabled=bool(state and row["autonomy_enabled"]))
                 self.active[key] = current
-                await ws.accept(subprotocol=BRIDGE_V2 if enhanced else None)
+                await ws.accept(subprotocol=BRIDGE_V3 if v3 else BRIDGE_V2 if enhanced else None)
                 accepted = True
                 if enhanced:
-                    await self.imagination.connected(actor)
+                    await self.imagination.connected(actor, current.wake if v3 else None)
+            if v3:
+                close_code = await self._run_life(ws, current, token_hash)
+                return
             while not current.stop.is_set():
                 async with self.lock:
                     row = await self._leased(token_hash)
                     if row is None or current.stop.is_set():
                         break
-                    current.actor = self._actor(row)
+                    current.actor = self._live_actor(row, enhanced)
                     values = await self.on_actor(current.actor, {"type": "context"})
                     if values is None:
                         close_code = CLOSE_RETRY
@@ -533,6 +604,11 @@ class CompanionService:
                         break
                     now = time.monotonic()
                     self._prune(self.action_windows, ACTION_WINDOW, now)
+                    if (job is None and proposal is not None and proposal["type"] == "chat"):
+                        # Old bridges still connect and move; unsolicited model
+                        # text is not a public game event on the new server.
+                        proposal = None
+                        status = "rejected"
                     if proposal is not None and proposal["type"] != "idle":
                         allowed = self._spend(self.action_windows.setdefault(key, deque()), MAX_ACTIONS,
                                               ACTION_WINDOW, now)
@@ -567,10 +643,147 @@ class CompanionService:
             with CancelScope(shield=True):
                 if current is not None:
                     if job is not None:
-                        await self.imagination.drop_job(current.actor, job)
+                        await self.imagination.drop_job(
+                            current.actor, job, "offline" if close_code in {1000, CLOSE_LEASE} else "timeout")
                     async with self.lock:
                         if self.active.get(key) is current:
                             await self._stop(key)
                 if accepted:
-                    with suppress(RuntimeError, TimeoutError):
+                    with suppress(RuntimeError, TimeoutError, WebSocketDisconnect):
                         await asyncio.wait_for(ws.close(code=close_code), 1)
+
+    @staticmethod
+    async def _passive(ws, current, seconds):
+        """Detect disappearance or unsolicited frames while the model sleeps."""
+        receive = asyncio.create_task(ws.receive())
+        wake = asyncio.create_task(current.wake.wait())
+        stop = asyncio.create_task(current.stop.wait())
+        tasks = receive, wake, stop
+        try:
+            done, _ = await asyncio.wait(tasks, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+            if stop in done:
+                return CLOSE_LEASE
+            if receive in done:
+                frame = receive.result()
+                return 1000 if frame.get("type") == "websocket.disconnect" else CLOSE_PROTOCOL
+            return None
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+                with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
+                    await task
+
+    async def _run_life(self, ws, current, token_hash):
+        key, state = current.actor["id"], current.life_state
+        job, autonomous = None, None
+        close_code = CLOSE_LEASE
+        try:
+            while not current.stop.is_set():
+                current.wake.clear()
+                async with self.lock:
+                    row = await self._leased(token_hash)
+                    if row is None or self.active.get(key) is not current or current.stop.is_set():
+                        return CLOSE_LEASE
+                    current.actor = actor = self._live_actor(row, True)
+                    values = await self.on_actor(actor, {"type": "life_snapshot"})
+                    if values is None:
+                        return CLOSE_RETRY
+                    job = await self.imagination.next_job(actor)
+                    epoch = current.life_epoch
+                    delay = AUTH_REFRESH
+                    if job is not None:
+                        if job.mode == "dialogue":
+                            await self.life.view(actor, state, running=current.life_enabled, replying=True)
+                    elif current.life_enabled:
+                        autonomous, delay = await self.life.tick(actor, state, values)
+                    else:
+                        await self.life.view(actor, state, running=False)
+
+                    turn = job or autonomous
+                    if turn is not None:
+                        context = {
+                            "world": _optional_context_text(values["world"], 80, "XLOP WORLD"),
+                            "name": _optional_context_text(actor["name"], 24, "Společník"),
+                            "personality": _optional_context_text(actor["personality"], 160, ""),
+                            **turn.context,
+                        }
+                        rid = secrets.token_urlsafe(12)
+                        packet = {"type": "context", "version": 3, "mode": turn.mode,
+                                  "requestId": rid, "context": context}
+                        async def send():
+                            await asyncio.wait_for(ws.send_json(packet), 3)
+                        if job is not None:
+                            if not await self.imagination.send_job(actor, job, send):
+                                await self.imagination.drop_job(actor, job)
+                                job = None
+                                continue
+                        elif not await self.imagination.send_autonomous(actor, send):
+                            await self.life.defer(actor, state, autonomous)
+                            autonomous = None
+                            continue
+                if turn is None:
+                    stop_reason = await self._passive(ws, current, min(AUTH_REFRESH, delay))
+                    if stop_reason is not None:
+                        return stop_reason
+                    continue
+                try:
+                    frame = await self._frame(ws, current)
+                    if frame is None:
+                        return CLOSE_LEASE
+                    _check_envelope(frame, rid)
+                except (ValueError, RecursionError):
+                    close_code = CLOSE_PROTOCOL
+                    return CLOSE_PROTOCOL
+                status, reason = "rejected", "invalid"
+                try:
+                    proposal = _validate_v2_proposal(frame, rid, turn.mode, context)
+                except (ValueError, RecursionError):
+                    proposal = None
+                async with self.lock:
+                    row = await self._leased(token_hash)
+                    if row is None or self.active.get(key) is not current or current.stop.is_set():
+                        return CLOSE_LEASE
+                    now = time.monotonic()
+                    self._prune(self.action_windows, ACTION_WINDOW, now)
+                    if proposal is not None:
+                        if autonomous is not None and (not current.life_enabled or current.life_epoch != epoch):
+                            reason = "disabled"
+                        elif proposal["type"] != "idle" and not self._spend(
+                                self.action_windows.setdefault(key, deque()), MAX_ACTIONS, ACTION_WINDOW, now):
+                            reason = "rate_limit"
+                        elif job is not None:
+                            status = await self.imagination.finish_job(actor, job, proposal)
+                            reason = status if status in {"applied", "idle"} else "not_applied"
+                            # If a consent change or timeout removed this job, no
+                            # reply can be committed or synthesized.
+                            await self.imagination.drop_job(actor, job)
+                            job = None
+                        else:
+                            values = await self.on_actor(actor, {"type": "life_snapshot"})
+                            if values is not None:
+                                status, reason = await self.life.finish(actor, state, autonomous, proposal, values)
+                    if job is not None:
+                        await self.imagination.drop_job(actor, job)
+                        job = None
+                    if autonomous is not None:
+                        self.life.release(actor)
+                        autonomous = None
+                    await self.life.view(actor, state, running=current.life_enabled)
+                await asyncio.wait_for(ws.send_json({
+                    "type": "result", "requestId": rid, "status": status, "reason": reason,
+                }), 3)
+        except TimeoutError:
+            close_code = CLOSE_RETRY
+            raise
+        except WebSocketDisconnect:
+            close_code = 1000
+            raise
+        finally:
+            with CancelScope(shield=True):
+                if autonomous is not None:
+                    self.life.release(current.actor)
+                if job is not None:
+                    await self.imagination.drop_job(
+                        current.actor, job, "offline" if close_code in {1000, CLOSE_LEASE} else "timeout")
+        return CLOSE_LEASE

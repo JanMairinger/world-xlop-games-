@@ -124,16 +124,6 @@ def propose(socket, packet, action):
     send(socket, type="proposal", requestId=packet["requestId"], action=action)
 
 
-def event_id(packet, world_id, actor_id, text):
-    event = packet["event"]
-    assert event["version"] == 1
-    assert event["originWorldId"] == world_id
-    assert event["actor"] == {"id": actor_id, "kind": "ai"}
-    assert event["type"] == "chat"
-    assert event["payload"] == {"text": text}
-    return event["eventId"]
-
-
 def await_removed_without_chat(socket, actor_id, text):
     """Observe every frame until disconnect instead of discarding earlier chat."""
     deadline = time.monotonic() + 15
@@ -195,20 +185,10 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
                     self.assertEqual(peer(await_present(world_a, a_id), a_id)["kind"], "ai")
                     self.assertEqual(peer(await_present(world_b, b_id), b_id)["kind"], "ai")
 
-                    line_a = "<b>Jsem fikce z lesa</b>"
+                    line_a = "Pozdrav nesmí do veřejného chatu"
                     propose(model_a, ctx_a, {"type": "chat", "text": line_a})
-                    msg = wait_message(world_a, "chat", when=lambda p: p.get("text") == line_a,
-                                       timeout=15)
-                    self.assertEqual((msg["playerId"], msg["kind"]), (a_id, "ai"))
-                    event_a = event_id(msg, left_profile["worldId"], a_id, line_a)
-
-                    line_b = "Fiktivní zpráva druhého společníka"
-                    propose(model_b, ctx_b, {"type": "chat", "text": line_b})
-                    msg = wait_message(world_b, "chat", when=lambda p: p.get("text") == line_b,
-                                       timeout=15)
-                    self.assertEqual((msg["playerId"], msg["kind"]), (b_id, "ai"))
-                    event_b = event_id(msg, right_profile["worldId"], b_id, line_b)
-                    self.assertNotEqual(event_a, event_b)
+                    context(model_a)  # previous frame was processed without disconnect
+                    propose(model_b, ctx_b, {"type": "idle"})
 
                     step = context(model_b)
                     location = step["context"]
@@ -221,7 +201,7 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
                     ), timeout=10)
 
                     left.success("POST", "/companion/revoke")
-                    await_present(world_a, a_id, False)
+                    await_removed_without_chat(world_a, a_id, line_a)
                     self.assertFalse(left.success("GET", "/companion")["companion"]["connected"])
                     self.assertTrue(right.success("GET", "/companion")["companion"]["connected"])
                     try:
@@ -359,14 +339,13 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
                 request = json.loads(raw)
-                turn = json.loads(request["prompt"].split("\n", 1)[-1])
+                turn = json.loads(request["prompt"])
                 self.calls.append((self.path, request["format"], turn))
                 index = len(self.calls)
                 response = {
                     1: '{"type":"chat","text":',
                     2: json.dumps({"type": "chat", "text": "x" * 200}),
-                    3: json.dumps({"type": "move", **turn["exits"][0]}) if turn["exits"] else "",
-                    4: json.dumps({"type": "chat", "text": self.line}),
+                    3: json.dumps({"type": "chat", "text": self.line}),
                 }.get(index, '{"type":"idle"}')
                 body = json.dumps({"response": response, "done": True}).encode()
                 self.send_response(200)
@@ -395,37 +374,38 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
                         stderr=subprocess.STDOUT, text=True,
                     ) as process:
                         try:
-                            initial = peer(await_present(world, actor_id), actor_id)
-                            moved = peer(wait_message(world, "players", when=lambda p: (
-                                (actor := peer(p, actor_id)) is not None
-                                and (actor["x"], actor["y"]) != (initial["x"], initial["y"])
-                            ), timeout=15), actor_id)
-                            self.assertEqual(abs(moved["x"] - initial["x"]) + abs(moved["y"] - initial["y"]), 1)
-                            msg = wait_message(world, "chat", when=lambda p: p.get("text") == OllamaFixture.line,
-                                               timeout=12)
-                            self.assertEqual((msg["playerId"], msg["kind"]), (actor_id, "ai"))
+                            await_present(world, actor_id)
+                            account.success("PATCH", "/imagination/state", {"share": True, "remember": False})
+                            path_dialogue = f"/imagination/dialogue?actorId={actor_id}"
+                            for i in range(3):
+                                account.success("POST", "/imagination/dialogue", {
+                                    "actorId": actor_id, "text": f"Jak se jmenuje místo číslo {i}?"})
+                                for _ in range(60):
+                                    view = account.success("GET", path_dialogue)
+                                    if not view["pending"]:
+                                        break
+                                    time.sleep(.15)
+                                else:
+                                    self.fail("Direct request never settled")
+                                if i < 2:
+                                    self.assertEqual(view.get("outcome"), "timeout")
+                                    self.assertFalse(any(row["role"] == "ai" for row in view["messages"]))
+                                    time.sleep(2.1)
+                                else:
+                                    self.assertEqual(view["messages"][-1]["text"], OllamaFixture.line)
                             account.success("POST", "/companion/revoke")
-                            await_present(world, actor_id, False)
+                            await_removed_without_chat(world, actor_id, OllamaFixture.line)
                             log, _ = process.communicate(timeout=6)
                             self.assertEqual(process.returncode, 3)
                             self.assertEqual(log.count("Společník je připojen."), 1)
-                            self.assertIn("accepted=2 rejected=2", log.partition("AI summary ")[2])
+                            self.assertIn("accepted=1 rejected=2", log.partition("AI summary ")[2])
                             self.assertIn("reason=invalid_json", log)
                             self.assertIn("reason=invalid_chat", log)
                             self.assertNotIn(OllamaFixture.line, log)
                             self.assertNotIn(token, log)
-                            self.assertGreaterEqual(len(OllamaFixture.calls), 4)
+                            self.assertEqual(len(OllamaFixture.calls), 3)
                             self.assertEqual(OllamaFixture.calls[0][0], "/api/generate")
-                            move_schema = OllamaFixture.calls[0][1]
-                            self.assertEqual(
-                                {branch["properties"]["type"]["enum"][0]
-                                 for branch in move_schema.get("anyOf", [move_schema])},
-                                {"move"},
-                            )
-                            self.assertEqual(
-                                OllamaFixture.calls[1][1]["properties"]["type"]["enum"],
-                                ["chat"],
-                            )
+                            self.assertEqual(OllamaFixture.calls[0][1]["properties"]["type"]["enum"], ["chat"])
                             with self.assertRaises(InvalidStatus):
                                 with bridge(token):
                                     pass
@@ -439,7 +419,7 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
 
 
 class MobileProfileAcceptance(unittest.TestCase):
-    def test_mobile_profile_and_visible_ai_badge_with_literal_chat(self):
+    def test_mobile_profile_and_visible_ai_without_unsolicited_chat(self):
         OUT.mkdir(exist_ok=True, parents=True)
         with sync_playwright() as pw:
             with pw.chromium.launch(executable_path=EXEC, args=["--disable-dev-shm-usage"]) as browser:
@@ -480,8 +460,6 @@ class MobileProfileAcceptance(unittest.TestCase):
                         text = "<b>Jsem AI společník</b>"
                         propose(model, prompt, {"type": "chat", "text": text})
                         chat = page.get_by_test_id("chat-log")
-                        ai_line = chat.locator('[data-kind="ai"]').filter(has_text=text)
-                        expect(ai_line).to_be_visible(timeout=10_000)
-                        expect(ai_line).to_contain_text("AI")
-                        self.assertEqual(ai_line.locator("b").count(), 0)
+                        context(model)
+                        expect(chat).not_to_contain_text(text)
                         page.screenshot(path=OUT / "companion-gemma-village-mobile.png", full_page=True)

@@ -35,7 +35,6 @@ CHAT_WINDOW = 10.0
 ACCOUNT_POLL = 2.0
 MAX_AI = 16
 AI_MOVE_INTERVAL = 1.0
-AI_CHAT_WINDOW = 20.0
 LOCAL_ORIGINS = "http://127.0.0.1:5173,http://localhost:5173"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}", flags=re.ASCII)
 LOG = logging.getLogger(__name__)
@@ -80,6 +79,9 @@ class Peer:
     overload: asyncio.Event = field(default_factory=asyncio.Event)
     attempted_moves_at: float = float("-inf")
     chats_at: deque[float] = field(default_factory=deque)
+    life_state: str = "idle"
+    goal_label: str | None = None
+    ai_role: str | None = None
     frames_at: deque[float] = field(default_factory=deque)
 
     def send(self, message: dict[str, Any]) -> None:
@@ -114,9 +116,11 @@ class Hub:
         self.open_sockets = 0
 
     def snapshot(self) -> list[dict[str, Any]]:
-        return [peer.player.public() for peer in
-                (*self.connected.values(), *self.companions.values())
-                if peer.player is not None]
+        people = [peer.player.public() for peer in self.connected.values() if peer.player is not None]
+        ai = [peer.player.public() | {"life_state": peer.life_state, "goal_label": peer.goal_label}
+              | ({"role": peer.ai_role} if peer.ai_role else {})
+              for peer in self.companions.values() if peer.player is not None]
+        return people + ai
 
     def broadcast(self, message: dict[str, Any], *, except_peer: Peer | None = None) -> None:
         for peer in self.connected.values():
@@ -172,14 +176,19 @@ class Hub:
                 # visibly separate when the companion first appears.
                 nearby = ((near_x + dx, near_y + dy)
                           for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)))
-                tile = next((p for p in nearby if p not in occupied and self.world.passable(*p)), None)
+                saved = (action.get("x"), action.get("y"))
+                tile = saved if (all(type(v) is int for v in saved) and saved not in occupied
+                                 and self.world.passable(*saved)) else None
+                if tile is None:
+                    tile = next((p for p in nearby if p not in occupied and self.world.passable(*p)), None)
                 if tile is None:
                     tile = next(((x, y) for y in range(self.world.height)
                                  for x in range(self.world.width)
                                  if (x, y) not in occupied and self.world.passable(x, y)), None)
                     if tile is None:
                         return None
-                peer = Peer(player=Player(actor_id, actor["name"], *tile, "ai", actor["avatar"]))
+                peer = Peer(player=Player(actor_id, actor["name"], *tile, "ai", actor["avatar"]),
+                            ai_role=actor.get("role"))
                 self.companions[actor_id] = peer
                 self.broadcast_players()
             if peer is None or peer.player is None:
@@ -188,8 +197,15 @@ class Hub:
             if (player.nickname, player.avatar) != (actor["name"], actor["avatar"]):
                 peer.player = player = replace(player, nickname=actor["name"], avatar=actor["avatar"])
                 self.broadcast_players()
-            if kind in {"connect", "context"}:
+            if kind == "life_status":
+                peer.life_state, peer.goal_label = action["status"], action["label"]
+                self.broadcast_players()
+                return {"accepted": True}
+            def occupied_tiles():
+                return {(p["x"], p["y"]) for p in self.snapshot() if p["id"] != actor_id}
+            if kind in {"connect", "context", "life_snapshot"}:
                 return {
+                    **({"occupied": occupied_tiles()} if kind == "life_snapshot" else {}),
                     "world": self.world.data["name"],
                     "x": player.x,
                     "y": player.y,
@@ -198,22 +214,21 @@ class Hub:
                               if self.world.passable(player.x + dx, player.y + dy)],
                 }
             now = self.clock()
-            if kind == "move" and set(action) == {"type", "dx", "dy"}:
+            if kind in {"move", "life_move"} and set(action) == (
+                    {"type", "dx", "dy", "persist"} if kind == "life_move" else {"type", "dx", "dy"}):
                 dx, dy = action["dx"], action["dy"]
                 if (type(dx) is not int or type(dy) is not int or abs(dx) + abs(dy) != 1
                         or now - peer.attempted_moves_at < AI_MOVE_INTERVAL):
                     return {"accepted": False}
                 peer.attempted_moves_at = now
-                if not self.world.passable(player.x + dx, player.y + dy):
+                target = player.x + dx, player.y + dy
+                if not self.world.passable(*target) or (kind == "life_move" and target in occupied_tiles()):
                     return {"accepted": False}
-                peer.player = replace(player, x=player.x + dx, y=player.y + dy)
+                if kind == "life_move":
+                    await action["persist"]()
+                peer.player = replace(player, x=target[0], y=target[1])
                 self.broadcast_players()
                 return {"accepted": True}
-            if kind == "chat" and set(action) == {"type", "text"}:
-                text = normalized_chat(action["text"])
-                if text is not None and within_window(peer.chats_at, now, 2, AI_CHAT_WINDOW):
-                    self.broadcast_chat(player, text)
-                    return {"accepted": True}
             return {"accepted": False}
 
     def broadcast_chat(self, player: Player, text: str) -> None:
@@ -399,12 +414,14 @@ def create_app(
     from .identity import IdentityService
     from .companions import CompanionService
     from .imagination import Imagination
+    from .life import Life
 
     dsn = os.getenv("DATABASE_URL")
     configured_store = store if store is not None else (PostgresStore(dsn) if dsn else None)
     identity = None
     companion = None
     imagination = None
+    life = None
 
     async def on_actor(actor: dict, action: dict) -> dict | None:
         return await app.state.hub.companion_action(actor, action)
@@ -414,8 +431,9 @@ def create_app(
                          or any(origin.startswith("https://") for origin in origins))
         identity = IdentityService(configured_store, origins, secure_cookie=cookie_secure)
         imagination = Imagination(configured_store, identity)
+        life = Life(configured_store, identity, on_actor, imagination)
         companion = CompanionService(configured_store, identity, origins, on_actor, "Gemma Village",
-                                     imagination=imagination)
+                                     imagination=imagination, life=life)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -428,18 +446,20 @@ def create_app(
                 await identity.initialize(world.id)
                 await companion.initialize()
                 await imagination.initialize()
+                await life.initialize(world)
                 companion.world_name = world.data["name"]
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
         app.state.hub = Hub(world, configured_store, clock, identity)
         yield
 
-    app = FastAPI(title="XLOP WORLD", version="0.3.0", lifespan=lifespan,
+    app = FastAPI(title="XLOP WORLD", version="0.3.1", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     if identity is not None:
         app.include_router(identity.router)
         app.include_router(companion.router)
         app.include_router(imagination.router)
+        app.include_router(life.router)
 
     @app.get("/health")
     async def health():

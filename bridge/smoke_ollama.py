@@ -12,11 +12,11 @@ BASE_CONTEXT = {
 }
 
 
-async def smoke(model_url, model, rounds, *, rich=False):
+async def smoke(model_url, model, rounds, *, rich=False, autonomous=False):
     diagnostics = Diagnostics(verbose=True)
     successes = 0
     cases = [("move", BASE_CONTEXT, "move"), ("chat", BASE_CONTEXT, "chat")]
-    if rich:
+    if rich or autonomous:
         basic = {key: BASE_CONTEXT[key] for key in ("world", "name", "personality")}
         dialogue = basic | {"history": [
             {"role": "human", "text": "Naše výprava míří do Lyrie."},
@@ -25,6 +25,12 @@ async def smoke(model_url, model, rounds, *, rich=False):
         ]}
         lore = basic | {"category": "legend", "topic": "krome"}
         cases.extend([("dialogue", dialogue, "chat"), ("lore", lore, "lore")])
+    if autonomous:
+        choices = basic | {"choices": [{"id": "well", "label": "Prozkoumat studnu"},
+                                       {"id": "rest", "label": "Odpočinout si"}]}
+        landmark_lore = lore | {"landmark": "Břeh rybníka"}
+        cases = [("dialogue", dialogue, "chat"), ("goal", choices, "goal"),
+                 ("lore", landmark_lore, "lore")]
     for _ in range(rounds):
         for focus, context, expected in cases:
             action = await propose(context, "ollama", model_url, model, None,
@@ -47,9 +53,11 @@ def main():
     parser.add_argument("--model", default="gemma3:1b")
     parser.add_argument("--rounds", type=int, choices=range(1, 21), default=3, metavar="1..20")
     parser.add_argument("--rich", action="store_true", help="zkus i kontextovou repliku a fikci (v2)")
+    parser.add_argument("--autonomous", action="store_true", help="zkus v3 výběr cíle, odpověď a legendu")
     args = parser.parse_args()
     try:
-        return asyncio.run(smoke(origin(args.model_url, provider=True), args.model, args.rounds, rich=args.rich))
+        return asyncio.run(smoke(origin(args.model_url, provider=True), args.model, args.rounds,
+                                 rich=args.rich, autonomous=args.autonomous))
     except BridgeError as error:
         print(error, file=sys.stderr)
         return 2

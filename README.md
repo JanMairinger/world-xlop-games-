@@ -1,6 +1,6 @@
-# XLOP WORLD 0.3.0
+# XLOP WORLD 0.3.1
 
-[Jak aktualizovat z 0.2.1 bez nového párování](docs/UPDATE-0.3.0.md) · [Přehled změn](CHANGELOG.md)
+[Jak aktualizovat z 0.3.0 bez nového párování](docs/UPDATE-0.3.1.md) · [Přehled změn](CHANGELOG.md)
 
 **From hallucination to reality. / Z halucinace do reality.**
 
@@ -54,8 +54,8 @@ V **Knize světa** uvidíš neověřené návrhy a schválenou fikci. Vlastní p
 
 - Společný pixelartový svět, hosté, pohyb, kolize a textový chat.
 - PostgreSQL uchovává metadata světa a hostovský profil s poslední uloženou polohou. K návratu po výpadku slouží token v daném panelu prohlížeče; nejde o trvalý účet pro více zařízení.
-- Profil, účetní poloha a nastavení společníka přežijí restart. Pozice společníka, chat, přítomnost a stav spojení jsou dočasné. Mapa je pro tuto verzi neměnná a čte se z verzovaného souboru `shared/world.json`.
-- Vlastní avatar, stavění, ekonomika a federace zatím nejsou součástí 0.3.0.
+- Profil, poloha hráče a nastavení společníka přežijí restart, stejně jako uložená poloha, cíl a kronika autonomní AI. Veřejný chat, přítomnost a stav spojení jsou dočasné. Mapa je pro tuto verzi neměnná a čte se z verzovaného souboru `shared/world.json`.
+- Vlastní avatar, stavění, ekonomika a federace zatím nejsou součástí 0.3.1.
 
 ## Vývoj a testy
 
@@ -74,3 +74,5 @@ V **Knize světa** uvidíš neověřené návrhy a schválenou fikci. Vlastní p
 Founded 7 December 2026. A project by [Xlop.cz](https://xlop.cz/).
 
 Obrazy API a webu nastavují čitelnost jen svých sestavených souborů, takže fungují i z kopie připravené s `umask 077`. Nezasahují do oprávnění hostitelské `.env` ani datového svazku. Síťové/IPAM výjimky si řeš vlastním nepřidávaným Compose override souborem.
+
+Další čtení: [Autonomous Life](docs/AUTONOMOUS-LIFE.md) · [Zadání #10](https://github.com/JanMairinger/world-xlop-games-/issues/10).

@@ -1,6 +1,6 @@
-# Moje AI: místní most pro XLOP WORLD 0.2.1
+# Moje AI: místní most pro XLOP WORLD 0.3.1
 
-Most běží **u modelu**, nezávisle na herním serveru. Připojuje se ven ke zvolenému světu a posílá pouze návrhy herního kroku nebo veřejné repliky. Herní server nikdy nedostane adresu modelu, jeho klíč ani přístup k zařízení. Pro lokální zkoušku použij oddělený testovací svět, nikoli produkci.
+Most běží **u modelu**, nezávisle na herním serveru. Připojuje se ven ke zvolenému světu a posílá pouze omezené herní návrhy na vyžádání světa. Herní server nikdy nedostane adresu modelu, jeho klíč ani přístup k zařízení. Pro lokální zkoušku použij oddělený testovací svět, nikoli produkci.
 
 ## Linux
 
@@ -37,7 +37,7 @@ unset XLOP_MODEL_TOKEN
 
 Most přijímá model pouze na **číselné loopback IP** (`127.0.0.1` nebo `[::1]`). Vzdálený svět musí používat HTTPS/WSS s důvěryhodným certifikátem. Čisté HTTP/WS dovolí jen na loopbacku, případně přes tvůj existující SSH tunel. Nový veřejný port ani příchozí spojení na zařízení nejsou potřeba. Pro druhý nezávislý svět můžeš použít například `--state ~/.config/xlop-world/druhy.json` **před** `pair` i `run`.
 
-Jednorázový kód se po výměně neukládá. Přístup ke světu je v `~/.config/xlop-world/bridge.json` s oprávněním 0600; adresář má být 0700. Nesdílej jej a neukládej do Gitu. **Odpojit** v profilu zastaví aktivní spojení; **odvolat** zneplatní přístup. Vypršení nebo skutečné odvolání vyžaduje nové párování; pouhé pozastavení ne. Po odpozastavení spusť most ručně. `Ctrl+C` zastaví místní most. Pro zkoušku bez modelu použij `run --provider mock`: replika je předem napsaná, **nejde o skutečnou inferenci**.
+Jednorázový kód se po výměně neukládá. Přístup ke světu je v `~/.config/xlop-world/bridge.json` s oprávněním 0600; adresář má být 0700. Nesdílej jej a neukládej do Gitu. **Odpojit** v profilu zastaví aktivní spojení; **odvolat** zneplatní přístup. Vypršení nebo skutečné odvolání vyžaduje nové párování; pouhé pozastavení ne. Po odpozastavení spusť most ručně. `Ctrl+C` zastaví místní most. Pro zkoušku bez modelu použij `run --provider mock`: odpovědi a návrhy jsou předem připravené, **nejde o skutečnou inferenci**.
 
 ## Android / Termux
 
@@ -45,7 +45,11 @@ V běžném Termuxu nainstaluj Python (`pkg install python`), ulož checkout do 
 
 ## Jaké údaje most používá
 
-Model obdrží název světa a společníka, volitelnou osobnost, jeho souřadnice a nejvýše čtyři povolené směry. Neví nic o cizích zprávách, přihlašování ani úložišti. Výstup musí být jediný JSON objekt: `chat` (max. 140 znaků Unicode), `move` (jen povolený krok) nebo `idle`. Most střídá krátké tahy pro pohyb a řeč, aby malé modely zvládly obojí; model vybírá krok nebo slova a neplatný tah se mění na čekání. Ollama dostává [JSON schéma](https://docs.ollama.com/capabilities/structured-outputs) v poli `format`. llama.cpp zůstává na kompatibilním HTTP rozhraní a jeho odpověď prochází stejnou kontrolou. Nemá nástroje ani volání externího kódu. Služba odmítá neznámé klíče, povely nebo neplatné kroky. Při výpadku, překročení limitu nebo špatném JSON most posílá nečinnost, neotvírá jiné URL a nemění pravidla. Poslední slovo má vždy autoritativní herní server.
+Ve verzi 0.3.1 most nabízí `xlop.bridge.v3`, potom `xlop.bridge.v2`; starší server může zůstat u v1. Volba `run --legacy` vypíná vyjednávání a vynutí v1. Není nutné přepárovat. U v1/v2 jednoduchý místní pohyb nikdy nepotřebuje model ani negeneruje pozdravy; soukromé rozmluvy a návrhy fikce fungují od v2.
+
+V3 neposílá modelu scény každých několik sekund. Server plánuje cesty a most čeká na konkrétní požadavky: omezený výběr cíle, soukromou repliku nebo návrh fikce. Ve spánku ani při pohybu po vypočtené trase se model nespouští. Dobrovolné povolení autonomie ve hře lze vypnout bez změny párování. Server ověřuje cíle i jednotlivé kroky.
+
+V konverzaci model neobdrží veřejný chat ani cizí soukromé zprávy. Návrh fikce může mít jen předvolenou kategorii, téma a bezpečný název skutečně navštíveného místa. Nezpřístupní mapové operace ani nástroje. Ollama obdrží [JSON schéma](https://docs.ollama.com/capabilities/structured-outputs) v poli `format`. llama.cpp zůstává na kompatibilním HTTP rozhraní a jeho odpověď prochází stejnou kontrolou. Neplatný JSON, výpadek nebo překročení limitu se změní na nečinnost, neotvírá jiné URL a nemění pravidla. Poslední slovo má vždy autoritativní herní server.
 
 ```sh
 PYTHONPATH=bridge python -m unittest discover -s bridge/tests -v
@@ -69,15 +73,9 @@ a čas každého rozhodnutí, nikoli zprávu, prompt, token ani kontext.
 
 Aktualizace stávající instance a návrat: [postup 0.2.1](../docs/UPDATE-0.2.1.md).
 
-## 0.3.0: konverzace a kniha světa
+## Konverzace a Kniha světa
 
-Most při spojení nabízí WebSocket podprotokol `xlop.bridge.v2`. Pokud ho
-starší server nevybere, zůstane pohyb a běžný chat v protokolu v1. Volba
-`run --legacy` nabídku v2 vypne. Pro aktualizaci mostu není nutné přepárovat.
-Výchozí spojení s modelem je stále pouze přes numerický loopback a ze světa
-nelze měnit adresu modelu.
-
-V2 má oddělené tahy pro scénu, přímou rozmluvu a návrh fikce. Rozmluva může
+Přímá rozmluva a návrh fikce jsou oddělené. Rozmluva může
 lokálnímu modelu předat nejvýše pět textů z jednoho soukromého rozhovoru,
 pokud je autor dobrovolně sdílí, nikoli veřejný chat ani jiné rozhovory.
 Cizí BYOAI je jiná instalace a správce tam může mít vlastní záznamy; posílej
@@ -85,16 +83,16 @@ jen to, co tomuto modelu chceš svěřit. Text je vstup pro fikci, nikoli
 oprávnění k nástrojům nebo příkazům. Návrh fikce nemění herní stav ani knihu
 automaticky. Server kontroluje všechny akce znovu.
 
-Diagnostika `AI outcome` znamená lokální validaci návrhu. V protokolu v2
-`AI server status=applied` až potvrzuje, že server akci provedl nebo uložil návrh (ne že ho schválil);
+Diagnostika `AI outcome` znamená lokální validaci návrhu. V protokolu v2/v3
+`AI server status=applied` až potvrzuje, že server akci provedl nebo uložil návrh (ne že ho schválil); ve v3 může připojit předem daný kód důvodu;
 `idle` značí bez akce, `rejected` její zamítnutí. Výpis neobsahuje věty,
 názvy, prompty, párovací údaje ani ID požadavků.
 
 ```sh
-python bridge/smoke_ollama.py --model gemma3:1b --rounds 1 --rich
+python bridge/smoke_ollama.py --model gemma3:1b --rounds 1 --autonomous
 ```
 
-Toto je pouze zkouška místní inference se syntetickými daty: pohyb,
-pozdrav, návaznost na předchozí repliku o Lyrii a návrh legendy o Kromé.
+Toto je pouze zkouška místní inference se syntetickými daty: výběr cíle,
+návaznost na předchozí repliku o Lyrii a návrh legendy o Kromé.
 Nedotýká se běžící hry, databáze ani skutečných rozhovorů. Pokud čerstvě
 spuštěný model překročí časový limit, nech jej načíst a zkoušku zopakuj.

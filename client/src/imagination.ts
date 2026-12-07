@@ -1,4 +1,9 @@
-type Page = 'dialogue' | 'memory' | 'lore';
+type Page = 'dialogue' | 'memory' | 'lore' | 'chronicle';
+type Outcome = 'timeout' | 'offline';
+type ChronicleEntry = { id: string; actor_name: string; kind: string; place: string | null; created_at: string };
+const chronicledActions: Record<string, string> = {
+  visit: 'navštívila místo', goal_completed: 'dokončila cíl', rest: 'začala odpočívat', legend: 'zapsala neověřený návrh legendy',
+};
 type Role = 'human' | 'ai';
 type ActorRole = 'companion' | 'director' | 'mayor';
 type Actor = { id: string; name: string; role: ActorRole; ready: boolean; owned: boolean };
@@ -8,6 +13,7 @@ type Category = 'rumour' | 'legend' | 'dream' | 'event';
 type Lore = {
   id: string; actorId: string; actorName: string; category: Category; title: string; text: string;
   status: 'pending' | 'approved' | 'rejected'; at: string; reactions: number;
+  source?: 'autonomous' | 'requested';
 };
 const categories: Record<Category, string> = {
   rumour: 'Fáma', legend: 'Legenda', dream: 'Sen', event: 'Návrh události',
@@ -20,17 +26,20 @@ const roles: Record<ActorRole, string> = {
 };
 
 class RequestError extends Error {
-  constructor(readonly status: number) { super('Požadavek se nezdařil.'); }
+  constructor(readonly status: number, readonly code?: string) { super('Požadavek se nezdařil.'); }
 }
 async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
-  const res = await fetch('/api/v1/imagination/' + path, {
+  const res = await fetch('/api/v1/' + (path === 'chronicle' ? path : 'imagination/' + path), {
     method, cache: 'no-store', credentials: 'same-origin',
     headers: body === undefined ? { Accept: 'application/json' } :
       { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(6000),
   });
-  if (!res.ok) throw new RequestError(res.status);
+  if (!res.ok) {
+    const body = await res.json().catch(() => undefined);
+    throw new RequestError(res.status, typeof body?.detail === 'string' ? body.detail : undefined);
+  }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
@@ -39,6 +48,8 @@ function errorText(error: unknown) {
     if (error.status === 401) return 'Přihlášení vypršelo. Otevři Profil a přihlas se.';
     if (error.status === 403) return 'Chybí souhlas nebo oprávnění k této akci.';
     if (error.status === 404) return 'Tato postava, záznam nebo funkce už nejsou dostupné.';
+    if (error.code === 'actor_not_ready') return 'Tato AI je offline.';
+    if (error.code === 'duplicate_address') return 'Stejnou otázku už AI dostala. Počkej chvíli nebo ji napiš jinak.';
     if (error.status === 409) return 'AI ještě odpovídá, není dostupná nebo se záznam už změnil. Zkus obnovit.';
     if (error.status === 422) return 'Zkontroluj text a vybranou postavu.';
     if (error.status === 429) return 'Teď je příliš mnoho požadavků. Počkej chvíli a zkus to znovu.';
@@ -61,7 +72,7 @@ export function mountImagination(stopMoving: () => void) {
   const button = (key: string) => $<HTMLButtonElement>(key);
   const select = (key: string) => $<HTMLSelectElement>(key);
   const control = (key: string) => $<HTMLInputElement>(key);
-  const sections: Page[] = ['dialogue', 'memory', 'lore'];
+  const sections: Page[] = ['dialogue', 'memory', 'lore', 'chronicle'];
   const modal = $<HTMLDialogElement>('imagination-dialog');
   const feedback = document.querySelector('#imagination-feedback')!;
   const message = $<HTMLTextAreaElement>('dialogue-text');
@@ -73,10 +84,12 @@ export function mountImagination(stopMoving: () => void) {
     return item;
   };
   let page: Page = 'dialogue', settings: Settings | undefined, actors: Actor[] = [];
-  let generation = 0, pending = false, writing = false, refreshing = false, timer = 0;
+  let generation = 0, pending = false, writing = false, refreshing = false, loading = false, timer = 0;
   let hasMemory = false;
   let requestedActor = '', requestedRole: ActorRole | undefined;
   let shownMessages = '';
+  let lastDialogueRead = -Infinity;
+  let outcome: Outcome | undefined;
 
   function note(text = '') { feedback.textContent = text; }
   function valid(g: number) { return modal.open && generation === g; }
@@ -91,7 +104,8 @@ export function mountImagination(stopMoving: () => void) {
   }
   function updateForm() {
     const target = actors.find(a => a.id === select('dialogue-actor').value);
-    const canSpeak = !!settings?.share && !!target?.ready && !pending && !writing;
+    const canSpeak = !!settings?.share && !!target?.ready && !pending && !writing && !loading;
+    select('dialogue-actor').disabled = loading || writing;
     button('open-ai-settings').hidden = !!settings?.share;
     message.disabled = !canSpeak;
     button('dialogue-send').disabled = !canSpeak;
@@ -101,7 +115,9 @@ export function mountImagination(stopMoving: () => void) {
     button('memory-delete-confirm').disabled = writing || !settings;
     $('dialogue-availability').textContent = settings?.share ?
       (pending ? 'AI zpracovává tvoji zprávu…' :
-       !target?.ready ? 'Vyber postavu s připojeným Bridge 0.3.0.' : 'Na oslovení odpoví pouze vybraná AI.') :
+       outcome === 'timeout' ? 'AI neodpověděla včas. Můžeš jí napsat znovu.' :
+       outcome === 'offline' || (target && !target.ready) ? 'Tato AI je offline.' :
+       !target ? 'Vyber postavu s připojeným Bridge pro přímé rozhovory.' : 'Na oslovení odpoví pouze vybraná AI.') :
       'Nejdřív povol sdílení vlastních přímých zpráv v Soukromé paměti.';
     control('memory-remember').disabled = !control('dialogue-sharing').checked || writing;
   }
@@ -139,12 +155,14 @@ export function mountImagination(stopMoving: () => void) {
   }
   async function loadDialogue(g: number, actorId: string, quiet: boolean) {
     if (!settings?.share || !actorId || !valid(g)) return;
+    lastDialogueRead = performance.now();
     try {
-      const data = await request<{ messages: Message[]; pending: boolean }>(
+      const data = await request<{ messages: Message[]; pending: boolean; outcome?: Outcome }>(
         'dialogue?actorId=' + encodeURIComponent(actorId),
       );
       if (!valid(g) || select('dialogue-actor').value !== actorId || page !== 'dialogue') return;
       pending = data.pending;
+      outcome = data.outcome;
       const signature = JSON.stringify(data.messages);
       if (shownMessages !== signature) {
         shownMessages = signature;
@@ -158,6 +176,7 @@ export function mountImagination(stopMoving: () => void) {
       if (error instanceof RequestError && (error.status === 401 || error.status === 403)) {
         log.replaceChildren();
         pending = false;
+        outcome = undefined;
         settings = undefined;
         presentSettings();
         note(errorText(error));
@@ -191,7 +210,13 @@ export function mountImagination(stopMoving: () => void) {
     label.textContent = statuses[entry.status] ?? 'Neověřený návrh';
     byline.className = 'worldbook-ai';
     byline.textContent = 'AI · ' + (entry.actorName || 'Společník');
-    meta.append(label, document.createTextNode(categories[entry.category] ?? 'Fikce'), byline, stamp(entry.at));
+    meta.append(label, document.createTextNode(categories[entry.category] ?? 'Fikce'), byline);
+    if (entry.source === 'autonomous') {
+      const source = document.createElement('span');
+      source.textContent = 'Z vlastní iniciativy';
+      meta.append(source);
+    }
+    meta.append(stamp(entry.at));
     title.textContent = entry.title;
     text.className = 'worldbook-text';
     text.textContent = entry.text;
@@ -230,6 +255,28 @@ export function mountImagination(stopMoving: () => void) {
     list.replaceChildren(...data.entries.map(card));
     if (!data.entries.length) list.textContent = 'Kniha je zatím prázdná. Na první příběh teprve čeká.';
   }
+  async function loadChronicle(g: number) {
+    const data = await request<{ entries: ChronicleEntry[] }>('chronicle');
+    if (!valid(g) || page !== 'chronicle') return;
+    const list = $('chronicle-list');
+    const entries = data.entries.slice(0, 100).flatMap(entry => {
+      if (!Object.hasOwn(chronicledActions, entry.kind)) return [];
+      const row = document.createElement('li');
+      row.className = 'imagination-card';
+      row.dataset.testid = 'chronicle-entry';
+      const name = document.createElement('strong');
+      name.textContent = 'AI · ' + entry.actor_name;
+      const place = entry.place ? ': ' + entry.place : '';
+      row.append(name, document.createTextNode(' ' + chronicledActions[entry.kind] + place + '.'), stamp(entry.created_at));
+      return [row];
+    });
+    if (entries.length) list.replaceChildren(...entries);
+    else {
+      const row = document.createElement('li');
+      row.textContent = 'Svět zatím nemá zaznamenané činnosti AI.';
+      list.replaceChildren(row);
+    }
+  }
   async function run(work: (g: number) => Promise<void>) {
     if (writing || !modal.open) return;
     const g = generation;
@@ -248,8 +295,10 @@ export function mountImagination(stopMoving: () => void) {
       modal.showModal();
     }
     const g = ++generation;
+    loading = true;
     page = next;
     pending = refreshing = false;
+    outcome = undefined;
     hasMemory = false;
     requestedActor = actorId;
     requestedRole = actorRole;
@@ -259,6 +308,7 @@ export function mountImagination(stopMoving: () => void) {
     shownMessages = '';
     message.value = '';
     note();
+    updateForm();
     for (const id of sections) {
       document.querySelector<HTMLElement>('#imagination-' + id)!.hidden = next !== id;
       if (id === next) button('imagination-tab-' + id).setAttribute('aria-current', 'true');
@@ -280,15 +330,18 @@ export function mountImagination(stopMoving: () => void) {
         actors = data.actors;
         presentActors();
       }
-      if (next === 'lore') await loadLore(g);
+      if (next === 'chronicle') await loadChronicle(g);
+      else if (next === 'lore') await loadLore(g);
       else if (next === 'memory') await loadMemory(g);
       else await loadDialogue(g, select('dialogue-actor').value, false);
     } catch (error) { if (valid(g)) note(errorText(error)); }
+    finally { if (valid(g)) { loading = false; updateForm(); } }
   }
   for (const name of sections) button('imagination-tab-' + name).addEventListener('click', () => open(name));
   button('open-ai-settings').addEventListener('click', () => open('memory'));
   button('open-ai-dialogue').addEventListener('click', () => open('dialogue'));
   button('open-worldbook').addEventListener('click', () => open('lore'));
+  button('chronicle-refresh').addEventListener('click', () => void run(loadChronicle));
   button('worldbook-refresh').addEventListener('click', () => void run(async g => {
     if (settings) {
       const data = await request<{ actors: Actor[] }>('targets');
@@ -298,6 +351,7 @@ export function mountImagination(stopMoving: () => void) {
   }));
   select('dialogue-actor').addEventListener('change', () => {
     pending = false;
+    outcome = undefined;
     shownMessages = '';
     message.value = '';
     log.replaceChildren();
@@ -323,6 +377,8 @@ export function mountImagination(stopMoving: () => void) {
       if (select('dialogue-actor').value === actorId) {
         message.value = '';
         pending = true;
+        outcome = undefined;
+        updateForm();
         await loadDialogue(g, actorId, false);
       }
     });
@@ -369,11 +425,13 @@ export function mountImagination(stopMoving: () => void) {
     ++generation;
     settings = undefined;
     actors = [];
-    pending = writing = refreshing = hasMemory = false;
+    pending = writing = refreshing = loading = hasMemory = false;
     shownMessages = '';
     log.replaceChildren();
     $('memory-log').replaceChildren();
     $('worldbook-list').replaceChildren();
+    $('chronicle-list').replaceChildren();
+    outcome = undefined;
     select('dialogue-actor').replaceChildren();
     select('lore-actor').replaceChildren();
     message.value = '';
@@ -385,7 +443,8 @@ export function mountImagination(stopMoving: () => void) {
   function open(next: Page, id = '', role?: ActorRole) {
     void begin(next, id, role);
     if (modal.open && !timer) timer = window.setInterval(() => {
-      if (page !== 'dialogue' || refreshing || writing || !modal.open || document.hidden) return;
+      if (page !== 'dialogue' || loading || refreshing || writing || !modal.open || document.hidden) return;
+      if (!pending && performance.now() - lastDialogueRead < 15000) return;
       const g = generation;
       refreshing = true;
       void loadDialogue(g, select('dialogue-actor').value, true).finally(() => { if (valid(g)) refreshing = false; });

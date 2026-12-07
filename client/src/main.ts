@@ -2,7 +2,7 @@ import './style.css';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
 import { mountProfile, savedProfile, type Profile } from './profile';
-import { parsePacket, type ActorKind, type Player, type Point, type World } from './protocol';
+import { parsePacket, type ActorKind, type LifeState, type Player, type Point, type World } from './protocol';
 
 const node = <T extends HTMLElement>(selector: string) => {
   const match = document.querySelector<T>(selector);
@@ -27,6 +27,16 @@ const chatForm = node<HTMLFormElement>('#chat-form');
 const chatInput = node<HTMLInputElement>('#chat-input');
 const chatSend = node<HTMLButtonElement>('[data-testid=chat-send]');
 const chatLog = node('#chat-log');
+const chatAddress = node<HTMLButtonElement>('[data-testid=chat-address]');
+const cameraControls = node('[data-testid=camera-controls]');
+const cameraStatus = node('[data-testid=camera-status]');
+const returnCamera = node<HTMLButtonElement>('[data-testid=return-camera]');
+const mayorLabel = node('[data-testid=mayor-label]');
+let following = '';
+let currentPlayers: Player[] = [];
+const lifeLabels: Record<LifeState, string> = {
+  exploring: 'Zkoumá', resting: 'Odpočívá', replying: 'Odpovídá', idle: 'Čeká', offline: 'Offline',
+};
 const dialog = node<HTMLDialogElement>('#lore-dialog');
 const liveMayor = node<HTMLButtonElement>('[data-testid=live-mayor]');
 const imagination = mountImagination(stopMoving);
@@ -72,10 +82,11 @@ function setStatus(next: Status) {
   nickInput.disabled = joinButton.disabled;
   chatInput.disabled = !online;
   chatSend.disabled = !online;
+  chatAddress.hidden = !online;
   actions.hidden = !online;
   keyboardHint.hidden = !online;
   touchPad.hidden = !online;
-  if (!online) stopMoving();
+  if (!online) { stopMoving(); setFollowing(''); }
 }
 
 function notice(message = '') {
@@ -119,10 +130,37 @@ liveMayor.addEventListener('click', () => {
 node('[data-testid=interact-mayor]').addEventListener('click', () => lore('mayor'));
 node('[data-testid=interact-sign]').addEventListener('click', () => lore('sign'));
 
+function setFollowing(id: string) {
+  following = id;
+  const target = currentPlayers.find(p => p.kind === 'ai' && p.id === id);
+  if (!target) following = '';
+  board?.follow(following);
+  gameCanvas.dataset.followId = following;
+  cameraControls.hidden = !following;
+  cameraStatus.textContent = target ? 'Sleduješ: ' + target.nickname : '';
+  for (const item of playerList.querySelectorAll<HTMLButtonElement>('[data-testid=follow-ai]')) {
+    item.setAttribute('aria-pressed', String(item.dataset.actorId === following));
+  }
+}
+
+returnCamera.addEventListener('click', () => {
+  setFollowing('');
+  gameCanvas.focus({ preventScroll: true });
+});
+
+chatAddress.addEventListener('click', () => {
+  const available = currentPlayers.filter(p => p.kind === 'ai' && p.life_state !== 'offline');
+  imagination.openDialogue(available.length === 1 ? available[0].id : '');
+});
+
 function showPlayers(players: Player[]) {
   const actual = players.filter(p => p && typeof p.id === 'string' &&
     typeof p.nickname === 'string' && Number.isInteger(p.x) && Number.isInteger(p.y));
+  currentPlayers = actual;
   const me = actual.find(p => p.id === self);
+  const oldRows = new Map(Array.from(playerList.children).map(entry => [((entry as HTMLElement).dataset.playerId ?? ''), entry as HTMLElement]));
+  const liveMayor = actual.some(p => p.kind === 'ai' && p.role === 'mayor' && p.life_state !== 'offline');
+  mayorLabel.textContent = liveMayor ? 'Původní pověst' : 'Pověst starostky';
   gameCanvas.dataset.players = JSON.stringify(actual);
   gameCanvas.dataset.selfId = self;
   if (me) {
@@ -135,29 +173,79 @@ function showPlayers(players: Player[]) {
     coords.textContent = '··· / ···';
   }
   playerCount.textContent = String(actual.length);
-  playerList.replaceChildren(...actual.map(p => {
-    const entry = document.createElement('li');
-    entry.className = 'player';
-    entry.dataset.testid = 'player';
-    entry.dataset.playerId = p.id;
+  for (const p of actual) {
+    let entry = oldRows.get(p.id);
+    oldRows.delete(p.id);
+    if (!entry || entry.dataset.kind !== (p.kind ?? 'human')) {
+      entry?.remove();
+      entry = document.createElement('li');
+      entry.className = 'player';
+      entry.dataset.testid = 'player';
+      entry.dataset.playerId = p.id;
+      entry.dataset.kind = p.kind ?? 'human';
+      const identity = document.createElement('div'), nickname = document.createElement('span');
+      identity.className = 'player-identity';
+      nickname.className = 'player-name';
+      identity.append(nickname);
+      entry.append(identity);
+      if (p.kind === 'ai') {
+        const details = document.createElement('span');
+        details.className = 'player-detail';
+        details.dataset.testid = 'actor-life';
+        identity.append(details);
+        const tools = document.createElement('div');
+        tools.className = 'player-tools';
+        const follow = document.createElement('button');
+        follow.type = 'button';
+        follow.className = 'text-btn actor-dialogue';
+        follow.dataset.testid = 'follow-ai';
+        follow.dataset.actorId = p.id;
+        follow.textContent = 'Sledovat';
+        follow.addEventListener('click', () => {
+          if (state !== 'online') return;
+          setFollowing(following === p.id ? '' : p.id);
+          gameCanvas.scrollIntoView({ block: 'center' });
+          gameCanvas.focus({ preventScroll: true });
+        });
+        tools.append(follow);
+        if (account) {
+          const speak = document.createElement('button');
+          speak.type = 'button';
+          speak.className = 'text-btn actor-dialogue';
+          speak.dataset.testid = 'address-ai';
+          speak.textContent = 'Oslovit';
+          speak.addEventListener('click', () => imagination.openDialogue(p.id));
+          tools.append(speak);
+        }
+        entry.append(tools);
+      }
+      playerList.append(entry);
+    }
     entry.dataset.self = String(p.id === self);
-    entry.dataset.kind = p.kind ?? 'human';
     entry.dataset.x = String(p.x);
     entry.dataset.y = String(p.y);
-    entry.textContent = (p.kind === 'ai' ? 'AI · ' : p.kind === 'npc' ? 'NPC · ' : '') + p.nickname + (p.id === self ? ' · ty' : '');
-    if (p.kind === 'ai' && account) {
-      const speak = document.createElement('button');
-      speak.type = 'button';
-      speak.className = 'text-btn actor-dialogue';
-      speak.dataset.testid = 'address-ai';
-      speak.textContent = 'Oslovit';
-      speak.setAttribute('aria-label', 'Oslovit AI: ' + p.nickname);
-      speak.addEventListener('click', () => imagination.openDialogue(p.id));
-      entry.append(speak);
+    const name = (p.kind === 'ai' ? (p.role === 'mayor' ? 'Živá starostka · ' : 'AI · ') : p.kind === 'npc' ? 'NPC · ' : '') +
+      p.nickname + (p.id === self ? ' · ty' : '');
+    const nickname = entry.querySelector('.player-name')!;
+    if (nickname.textContent !== name) nickname.textContent = name;
+    if (p.kind === 'ai') {
+      const details = entry.querySelector('.player-detail')!;
+      const goal = typeof p.goal_label === 'string' ? p.goal_label.slice(0, 60) : '';
+      const stateLabel = p.life_state && Object.hasOwn(lifeLabels, p.life_state) ? lifeLabels[p.life_state] : 'Připojena';
+      const detail = `X ${p.x} / Y ${p.y} · ${stateLabel}${goal ? ' · ' + goal : ''}`;
+      if (details.textContent !== detail) details.textContent = detail;
+      entry.querySelector('[data-testid=follow-ai]')?.setAttribute('aria-label', 'Sledovat AI: ' + p.nickname);
+      entry.querySelector('[data-testid=follow-ai]')?.setAttribute('aria-pressed', String(p.id === following));
+      entry.querySelector('[data-testid=address-ai]')?.setAttribute('aria-label', 'Oslovit AI soukromě: ' + p.nickname);
     }
-    return entry;
-  }));
+  }
+  for (const entry of oldRows.values()) entry.remove();
   board?.setPlayers(actual, self);
+  if (following) {
+    const target = actual.find(p => p.id === following && p.kind === 'ai');
+    if (!target) setFollowing('');
+    else if (cameraStatus.textContent !== 'Sleduješ: ' + target.nickname) setFollowing(following);
+  }
 }
 
 function showChat(nickname: string, text: string, kind: ActorKind = 'human') {
@@ -372,7 +460,10 @@ function step(direction: LocalDirection, pulse = false) {
   const now = performance.now();
   if (now - lastMove < (pulse ? 150 : 135)) return;
   const position = steps[direction];
-  if (send({ type: 'move', dx: position.x, dy: position.y })) lastMove = now;
+  if (send({ type: 'move', dx: position.x, dy: position.y })) {
+    if (following) setFollowing('');
+    lastMove = now;
+  }
 }
 function makeHold(direction: LocalDirection) {
   window.clearInterval(holdTimer);
