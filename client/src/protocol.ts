@@ -1,6 +1,10 @@
 export type Point = { x: number; y: number };
 export type ActorKind = 'human' | 'ai' | 'npc';
-export type Player = Point & { id: string; nickname: string; kind?: ActorKind; avatar?: string };
+export type LifeState = 'exploring' | 'resting' | 'replying' | 'idle' | 'offline';
+export type Player = Point & {
+  id: string; nickname: string; kind?: ActorKind; avatar?: string;
+  life_state?: LifeState; goal_label?: string | null; role?: 'mayor' | 'director' | 'companion';
+};
 export type World = {
   id: string; name: string; tileSize: number; width: number; height: number;
   tiles: string[]; spawn: Point; founded?: string;

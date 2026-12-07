@@ -222,6 +222,8 @@ class Imagination:
         self.mayor = _single_config("XLOP_MAYOR_ACTOR_ID")
         self.lock = asyncio.Lock()
         self.online: dict[str, dict] = {}
+        self.wakes: dict[str, asyncio.Event] = {}
+        self.outcomes: OrderedDict[tuple[str, str, str], tuple[str, float]] = OrderedDict()
         self.waiting: dict[tuple[str, str], Job] = {}
         self.inflight: dict[str, Job] = {}
         self.recent: OrderedDict[tuple[str, str, str], Thread] = OrderedDict()
@@ -243,6 +245,10 @@ class Imagination:
         async with await self.store.connect() as conn:
             for statement in SCHEMA:
                 await conn.execute(statement)
+            await conn.execute("""
+                ALTER TABLE xlop_imagination_lore ADD COLUMN IF NOT EXISTS
+                  source text NOT NULL DEFAULT 'requested' CHECK (source IN ('requested','autonomous'))
+            """)
 
     async def _profile(self, request: Request, *, write=False):
         profile = await self.identity.require(request, write=write)
@@ -300,6 +306,9 @@ class Imagination:
         for key in list(self.recent):
             if key[:2] == (world_id, profile_id):
                 del self.recent[key]
+        for key in list(self.outcomes):
+            if key[:2] == (world_id, profile_id):
+                del self.outcomes[key]
         for table in (self.waiting, self.inflight):
             for key, job in list(table.items()):
                 if (job.world_id, job.profile_id) == (world_id, profile_id) and job.mode == "dialogue":
@@ -366,19 +375,39 @@ class Imagination:
                 return "director"
         return "companion"
 
-    async def connected(self, actor):
+    async def connected(self, actor, wake=None):
         if actor.get("kind") != "ai" or actor.get("worldId") != self.identity.world_id:
             return
         async with self.lock:
             self.online[actor["id"]] = dict(actor)
+            if wake is not None:
+                self.wakes[actor["id"]] = wake
+
+    def _notify(self, actor_id):
+        wake = self.wakes.get(actor_id)
+        if wake is not None:
+            wake.set()
+
+    @staticmethod
+    def _job_key(job):
+        return job.world_id, job.profile_id, job.actor_id
+
+    def _outcome(self, job, code):
+        if job is not None and job.mode == "dialogue":
+            key = self._job_key(job)
+            self.outcomes[key] = (code, time.monotonic() + RECENT_SECONDS)
+            self.outcomes.move_to_end(key)
+            if len(self.outcomes) > RECENT_THREADS:
+                self.outcomes.popitem(last=False)
 
     async def disconnected(self, actor):
         async with self.lock:
             actor_id = actor["id"]
             self.online.pop(actor_id, None)
-            self.inflight.pop(actor_id, None)
+            self.wakes.pop(actor_id, None)
+            self._outcome(self.inflight.pop(actor_id, None), "offline")
             for mode in ("dialogue", "lore"):
-                self.waiting.pop((actor_id, mode), None)
+                self._outcome(self.waiting.pop((actor_id, mode), None), "offline")
 
     async def targets(self, request: Request):
         p = await self._profile(request)
@@ -402,9 +431,14 @@ class Imagination:
         for key, job in list(self.waiting.items()):
             if job.expires <= now:
                 del self.waiting[key]
+                self._outcome(job, "timeout")
         for key, job in list(self.inflight.items()):
             if job.expires <= now:
                 del self.inflight[key]
+                self._outcome(job, "timeout")
+        for key, (_, deadline) in list(self.outcomes.items()):
+            if deadline <= now:
+                del self.outcomes[key]
         for key, thread in list(self.recent.items()):
             if thread.updated + RECENT_SECONDS <= now:
                 del self.recent[key]
@@ -466,7 +500,9 @@ class Imagination:
             current = (self.waiting.get((actor_id, "dialogue")), self.inflight.get(actor_id))
             pending = any(job and job.mode == "dialogue" and (job.world_id, job.profile_id) == (world, profile)
                           for job in current)
-        return {"messages": [line.public() for line in lines], "pending": pending}
+            outcome = self.outcomes.get((world, profile, actor_id)) if allowed and not pending else None
+        return {"messages": [line.public() for line in lines], "pending": pending, **(
+            {"outcome": outcome[0]} if outcome else {})}
 
     async def address(self, request: Request):
         p = await self._profile(request, write=True)
@@ -500,6 +536,8 @@ class Imagination:
             job = Job(str(uuid.uuid4()), "dialogue", profile, actor_id, world, now + QUEUE_SECONDS, {}, line)
             self.waiting[actor_id, "dialogue"] = job
             self._recent_add(job, line, now)
+            self.outcomes.pop(self._job_key(job), None)
+            self._notify(actor_id)
         return {"id": job.id, "pending": True}
 
     async def dream(self, request: Request):
@@ -533,6 +571,7 @@ class Imagination:
             job = Job(str(uuid.uuid4()), "lore", profile, actor_id, world, now + QUEUE_SECONDS,
                       {"category": body["category"], "topic": body["topic"]})
             self.waiting[actor_id, "lore"] = job
+            self._notify(actor_id)
         return {"id": job.id, "pending": True}
 
     async def next_job(self, actor):
@@ -578,10 +617,30 @@ class Imagination:
             await send()
             return True
 
-    async def drop_job(self, actor, job):
+    async def drop_job(self, actor, job, reason="timeout"):
         async with self.lock:
             if self.inflight.get(actor["id"]) is job:
                 del self.inflight[actor["id"]]
+                self._outcome(job, reason)
+
+    async def send_autonomous(self, actor, send):
+        # Linearize against a newly queued private request. In-flight model
+        # work is bounded and may finish, but no new autonomous turn jumps it.
+        async with self.lock:
+            actor_id = actor["id"]
+            self._prune(time.monotonic())
+            if (actor_id not in self.online or (actor_id, "dialogue") in self.waiting
+                    or (actor_id, "lore") in self.waiting or actor_id in self.inflight):
+                return False
+            await send()
+            return True
+
+    async def record_autonomous(self, actor, job, proposal, on_insert):
+        async with self.lock:
+            if actor["id"] not in self.online:
+                return "rejected"
+            return await self._record(actor, job, proposal["title"], proposal["text"],
+                                      on_insert=on_insert)
 
     async def finish_job(self, actor, job, action):
         async with self.lock:
@@ -589,6 +648,7 @@ class Imagination:
                 return "rejected"
             del self.inflight[actor["id"]]
             if action == {"type": "idle"}:
+                self._outcome(job, "timeout")
                 return "idle"
             if not isinstance(action, dict):
                 return "rejected"
@@ -600,7 +660,9 @@ class Imagination:
                     return await self._record(actor, job, safe_content(action["title"], 60),
                                               safe_content(action["text"], 360))
             except ValueError:
+                self._outcome(job, "timeout")
                 return "rejected"
+            self._outcome(job, "timeout")
             return "rejected"
 
     async def _reply(self, job, text):
@@ -627,23 +689,28 @@ class Imagination:
         self._recent_add(job, reply, time.monotonic())
         return "applied"
 
-    async def _record(self, actor, job, title, text):
+    async def _record(self, actor, job, title, text, *, on_insert=None):
         try:
             actor_name = safe_content(actor["name"], 24)
         except ValueError:
             actor_name = "AI"
         async with await self.store.connect() as conn:
-            count, = await self._one(conn, "SELECT COUNT(*) FROM xlop_imagination_lore WHERE world_id=%s",
-                                     (job.world_id,))
-            if count >= LORE_LIMIT:
+            count, daily = await self._one(conn, """
+                SELECT COUNT(*), COUNT(*) FILTER (WHERE requested_by=%s AND at > now()-interval '1 day')
+                FROM xlop_imagination_lore WHERE world_id=%s
+            """, (job.profile_id, job.world_id))
+            if count >= LORE_LIMIT or daily >= 12:
                 return "rejected"
             row = await self._one(conn, """
                 INSERT INTO xlop_imagination_lore
-                    (id,world_id,actor_id,requested_by,actor_name,category,topic,title,body,provenance,event_version)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'local_model_fiction',1)
+                    (id,world_id,actor_id,requested_by,actor_name,category,topic,title,body,provenance,event_version,source)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'local_model_fiction',1,%s)
                 ON CONFLICT (id) DO NOTHING RETURNING id
             """, (job.id, job.world_id, job.actor_id, job.profile_id, actor_name,
-                  job.context["category"], job.context["topic"], title, text))
+                  job.context["category"], job.context["topic"], title, text,
+                  "autonomous" if on_insert else "requested"))
+            if row and on_insert:
+                await on_insert(conn)
         return "applied" if row else "rejected"
 
     async def lore(self, request: Request):
@@ -656,7 +723,7 @@ class Imagination:
             rows = await self._all(conn, """
                 SELECT l.id,l.actor_id,l.actor_name,l.category,l.title,l.body,l.status,l.at,l.topic,
                        (SELECT COUNT(*) FROM xlop_imagination_reaction r WHERE r.world_id=l.world_id AND r.lore_id=l.id),
-                       l.provenance, l.event_version
+                       l.provenance, l.event_version, l.source
                 FROM xlop_imagination_lore l WHERE l.world_id=%s
                   AND (l.status != 'rejected' OR %s OR l.requested_by=%s)
                 ORDER BY CASE l.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
@@ -665,7 +732,7 @@ class Imagination:
         return {"entries": [
             {"id": str(r[0]), "actorId": str(r[1]), "actorName": r[2], "category": r[3], "title": r[4],
              "text": r[5], "status": r[6], "at": r[7].isoformat(), "topic": r[8], "reactions": r[9],
-             "provenance": r[10], "version": r[11], "worldId": world}
+             "provenance": r[10], "version": r[11], "worldId": world, "source": r[12]}
             for r in rows
         ]}
 

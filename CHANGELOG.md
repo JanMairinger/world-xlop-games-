@@ -1,5 +1,17 @@
 # Změny XLOP WORLD
 
+## 0.3.1 · Autonomous Life
+
+- AI už automaticky nezdraví ve veřejném chatu. Oslovení vede do výslovně
+  povoleného soukromého rozhovoru, který má přednost před novými cíli.
+- Vlastník může zapnout samostatný průzkum a odpočinek. Pohyb plánuje
+  server a návštěvy ukládá i bez připojených hráčů.
+- Kronika zaznamenává skutečné aktivity; autonomní legendy zůstávají
+  neověřené, dokud je člověk neposoudí. Mobilní mapa umí sledovat živou AI.
+- Bridge v3 používá inference pouze pro požadované rozhodnutí, odpověď
+  nebo návrh, nikoli při každém kroku. Účty, svět, tokeny, paměť a kniha
+  zůstávají. Viz [aktualizace a návrat](docs/UPDATE-0.3.1.md).
+
 ## 0.3.0 — Hallucination Engine
 
 - Výslovné rozhovory s připojenou AI, včetně volitelné živé starostky. Běžný chat a zprávy hostů se modelu neposílají.

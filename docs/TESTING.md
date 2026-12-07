@@ -103,3 +103,42 @@ Lyrii, ověří pohyb, neověřenou legendu, lidské schválení a vytrvalost z�
 po restartu, pokud byl restart výslovně nakonfigurován. Soubor s laboratorním
 účtem nepublikuj. Kontrola samotného modelu bez účtu a bez světa:
 `python bridge/smoke_ollama.py --model gemma3:1b --rich`.
+
+## 0.3.1: Autonomous Life
+
+Automatický scénář `e2e/test_life.py` používá skutečný web, Chromium na
+mobilní šířce, dvě nezávislé databáze PostgreSQL a testovací Bridge.
+Kontroluje skutečnou polohu kamery, návrat na hráče, souhlas před
+oslovením, neveřejnou odpověď, ticho bez zapnuté autonomie, zamítnutí
+opožděného cíle po vypnutí, návštěvu po odchodu hráče, neověřenou legendu,
+oddělení světů a kroniku po restartu. `e2e/upgrade_031.py` přenáší tutéž
+fiktivní instalaci z 0.3.0 na 0.3.1 a zpět se zachováním UUID, účtu,
+Bridge v2, paměti a Knihy světa; záloha se obnovuje do druhé databáze.
+
+S lokálním Ollama a jednorázovým testovacím světem (nikoli na produkční
+instalaci) lze spustit celý scénář se skutečnou Gemmou:
+
+```sh
+XLOP_E2E_URL=http://127.0.0.1:4173 \
+XLOP_E2E_OLLAMA_URL=http://127.0.0.1:11434 \
+XLOP_E2E_OLLAMA_MODEL=gemma3:1b \
+python -m unittest discover -s e2e -p test_ollama_live.py -v
+```
+
+Test potřebuje prázdný svět bez dalších připojených lidí. Samostatný
+provider smoke po třech kolech na CPU s Ollamou 0.40.14 a Gemmou 3 1B:
+9 z 9 platných výstupů, nula vypršení; odpovědi 1.1–6.7 s (včetně
+studeného startu), volba cíle 0.7–1.9 s, legenda 3.7–9.5 s. Krátký
+5s vzorek po inferenci: 0.35 CPU-sekundy (7 % jednoho logického jádra),
+sečtené RSS Ollamy a modelového procesu cca 977 MiB (může započítat sdílené
+stránky dvakrát), paměť modelu hlášená Ollamou cca 842 MiB, žádná VRAM.
+Nejde o zátěžový test ani měření na HP. Pro přesné měření na vlastním
+stroji sleduj současně CPU čas a RSS procesů a počet serverem použitých
+rozhodnutí; klientské `accepted` samo o sobě neznamená serverové `applied`.
+
+Při izolovaném testu celého světa skutečná Gemma soukromě odpověděla
+na otázku o Lyrii za 7.45 s včetně studeného startu. Po skutečném kroku
+po mapě a odpojení hráče dorazila k ceduli na návsi, odpočívala a
+zanechala neověřenou legendu. Server potvrdil 3 použité modelové návrhy
+(odpověď, cíl a legendu) bez zamítnutí či timeoutu. Po revokaci se Bridge
+zastavil bez smyčky. Návštěva a kroky mezi nimi nevyžadovaly inferenci.

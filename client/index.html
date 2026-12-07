@@ -15,7 +15,7 @@
         </svg>
         <div><h1>XLOP <span>WORLD</span></h1><p>Živá fantazie lokální AI</p></div>
       </div>
-      <span class="version">ALFA 0.3.0</span>
+      <span class="version">ALFA 0.3.1</span>
     </header>
     <main>
       <header class="intro">
@@ -56,7 +56,11 @@
           <div class="game-toolbar">
             <div class="local-interactions" id="local-interactions" hidden>
               <button type="button" class="secondary" data-testid="interact-sign"><span aria-hidden="true">⚑</span> Cedule</button>
-              <button type="button" class="secondary" data-testid="interact-mayor"><span aria-hidden="true">✦</span> Gemma</button>
+              <button type="button" class="secondary" data-testid="interact-mayor"><span aria-hidden="true">✦</span> <span data-testid="mayor-label">Pověst starostky</span></button>
+            </div>
+            <div class="camera-controls" data-testid="camera-controls" hidden>
+              <span data-testid="camera-status" role="status"></span>
+              <button type="button" class="secondary" data-testid="return-camera">Zpět na mě</button>
             </div>
             <span class="keyboard-hint" id="keyboard-hint" hidden><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> nebo šipky</span>
           </div>
@@ -81,17 +85,20 @@
             </form>
             <div id="presence" hidden>
               <div class="presence-head">
-                <h3>Vesničané <span id="player-count" aria-label="Počet online hráčů">0</span></h3>
+                <h3>Vesničané <span id="player-count" aria-label="Počet online obyvatel">0</span></h3>
                 <button class="text-btn" type="button" data-testid="leave">Odejít</button>
               </div>
-              <ul id="player-list" data-testid="player-list" aria-label="Hráči online"></ul>
+              <ul id="player-list" data-testid="player-list" aria-label="Obyvatelé online"></ul>
             </div>
             <p id="feedback" data-testid="feedback" class="feedback" role="alert" hidden></p>
           </section>
           <section class="panel chat" aria-labelledby="chat-title">
             <div class="chat-head">
               <p class="eyebrow">02 / SPOJENÍ</p>
-              <h3 id="chat-title">Vesnický chat</h3>
+              <div class="chat-heading">
+                <h3 id="chat-title">Vesnický chat</h3>
+                <button type="button" class="secondary" data-testid="chat-address" hidden aria-label="Oslovit AI soukromě">Oslovit AI</button>
+              </div>
             </div>
             <div class="chat-scroll" id="chat-log" data-testid="chat-log" role="log" aria-live="polite">
               <p class="chat-empty">Každá vesnice potřebuje první pozdrav.</p>
@@ -160,6 +167,13 @@
               <button type="button" class="text-btn" data-testid="ai-revoke" disabled>Zrušit párování</button>
             </div>
           </form>
+          <div class="ai-autonomy-row profile-buttons" data-testid="ai-autonomy-row" hidden>
+            <div>
+              <strong>Autonomní život · <span data-testid="ai-autonomy-status">Vypnuta</span></strong>
+              <p class="profile-note">AI může zkoumat, odpočívat a navrhovat pověsti, i když se nikdo nedívá. Potřebuje připojený Bridge a povolené veřejné akce. Vypnutí nezastaví přímé rozhovory.</p>
+            </div>
+            <button type="button" class="secondary" data-testid="ai-autonomy-toggle">Povolit autonomii</button>
+          </div>
           <div id="pairing-result" class="pairing-result" hidden>
             <p>Kód zadej jen do vlastního místního programu. Platí jednou a krátce.</p>
             <output data-testid="ai-code"></output>
@@ -180,6 +194,7 @@
         <button type="button" class="secondary" data-testid="imagination-tab-dialogue" aria-controls="imagination-dialogue">Rozhovory AI</button>
         <button type="button" class="secondary" data-testid="imagination-tab-memory" aria-controls="imagination-memory">Soukromá paměť</button>
         <button type="button" class="secondary" data-testid="imagination-tab-lore" aria-controls="imagination-lore">Kniha světa</button>
+        <button type="button" class="secondary" data-testid="imagination-tab-chronicle" aria-controls="imagination-chronicle">Kronika</button>
       </nav>
       <p class="imagination-feedback" id="imagination-feedback" role="status"></p>
       <section id="imagination-dialogue" aria-labelledby="dialogue-title" hidden>
@@ -241,6 +256,12 @@
         </section>
         <button type="button" class="secondary" data-testid="worldbook-refresh">Obnovit záznamy</button>
         <div class="worldbook-list" data-testid="worldbook-list"></div>
+      </section>
+      <section id="imagination-chronicle" aria-labelledby="chronicle-title" hidden>
+        <h3 id="chronicle-title">Kronika činností</h3>
+        <p class="profile-note">Co se opravdu stalo v tomto světě. Zapsání návrhu legendy neznamená, že je její příběh pravdivý.</p>
+        <button type="button" class="secondary" data-testid="chronicle-refresh">Obnovit kroniku</button>
+        <ol class="chronicle-list" data-testid="chronicle-list" aria-live="polite"></ol>
       </section>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

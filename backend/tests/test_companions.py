@@ -206,9 +206,9 @@ def test_replay_and_expiry_do_not_reach_game_rules(test_app, monkeypatch):
             with pytest.raises(WebSocketDisconnect) as closed:
                 ws.receive_json()
             assert closed.value.code == 4403
-    assert [a for _, a in actions if a["type"] in {"chat", "move"}] == [
-        {"type": "chat", "text": "fictional lore"}
-    ]
+    # Even the first validly framed unsolicited chat is no longer
+    # published; replay and an expired lease must still never reach the hub.
+    assert not [a for _, a in actions if a["type"] in {"chat", "move"}]
 
 
 def test_reconnect_keeps_budget_and_rejects_oversized_wire_input(test_app, monkeypatch):
@@ -231,7 +231,7 @@ def test_reconnect_keeps_budget_and_rejects_oversized_wire_input(test_app, monke
         with cli.websocket_connect("/api/v1/bridge", headers=auth) as ws:
             msg = ws.receive_json()
             ws.send_json({"type": "proposal", "requestId": msg["requestId"],
-                          "action": {"type": "chat", "text": "over budget even after reconnect"}})
+                          "action": {"type": "move", "dx": 1, "dy": 0}})
             ws.receive_json()
             ws.send_text("x" * 4097)
             with pytest.raises(WebSocketDisconnect):

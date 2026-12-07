@@ -77,7 +77,7 @@ input::placeholder { color: #9f9cb4; }
 #player-count { padding: .14rem .32rem; font-size: .78rem; color: var(--green); border: 1px solid #3c5a51; vertical-align: middle; }
 .text-btn { padding: .3rem .1rem; background: none; border: 0; color: var(--dim); text-decoration: underline; font-size: .85rem; }
 .text-btn:hover { color: var(--ink); }
-#player-list { margin: .6rem 0 0; padding: 0; list-style: none; max-height: 110px; overflow-y: auto; }
+#player-list { margin: .6rem 0 0; padding: 0; list-style: none; max-height: 15rem; overflow-y: auto; }
 .player { display: flex; align-items: center; gap: .45rem; border-top: 1px solid #34364c; padding: .3rem .1rem; font-size: .83rem; overflow-wrap: anywhere; }
 .player::before { content: ''; flex: 0 0 7px; height: 7px; background: var(--violet); transform: rotate(45deg); }
 .player[data-self=true]::before { background: var(--gold); }
@@ -179,7 +179,7 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
 [data-status="rejected"] .worldbook-badge { color:var(--dim); }
 .worldbook-ai { color:#80e7d8; overflow-wrap:anywhere; }
 .worldbook-text { overflow-wrap:anywhere; white-space:pre-line; }
-.player .actor-dialogue { color:#80e7d8; min-height:44px; padding:.25rem .4rem; margin-left:auto; }
+.player .actor-dialogue { color:#80e7d8; min-height:44px; padding:.25rem .4rem; }
 @media (max-width:440px) {
   .imagination-nav { top:-.85rem; gap:.3rem; }
   .imagination-nav button { flex:1 1 auto; }
@@ -187,3 +187,17 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
 @media (max-width:345px) {
   .imagination-columns { grid-template-columns:1fr; }
 }
+.chat-heading, .camera-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .7rem; }
+.chat-heading { justify-content: space-between; }
+.chat-heading button, .camera-controls button { min-height: 44px; }
+.camera-controls { color: #80e7d8; font-size: .82rem; }
+.player-identity { min-width: 0; flex: 1 1 9rem; }
+.player-name, .player-detail { display: block; overflow-wrap: anywhere; }
+.player-detail { color: var(--dim); font-size: .75rem; margin-top: .18rem; }
+.player-tools { display: flex; flex-wrap: wrap; gap: .18rem; margin-left: auto; }
+.player .actor-dialogue[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.chronicle-list { list-style: none; padding: 0; display: grid; gap: .45rem; }
+.chronicle-list li { overflow-wrap: anywhere; }
+.chronicle-list time { display: block; font-size: .76rem; color: var(--dim); margin-top: .2rem; }
+.ai-autonomy-row { margin-top: .75rem; border-top: 1px solid var(--line); padding-top: .65rem; }
+.ai-autonomy-row button { min-height: 44px; }

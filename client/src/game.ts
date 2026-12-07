@@ -4,18 +4,19 @@ import type { Player, Point, World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
   const mapWidth = world.width * size, mapHeight = world.height * size;
   const centerTile = (pt: Point) => ({ x: (pt.x + .5) * size, y: (pt.y + .5) * size });
-  let players: Player[] = [], selfId = '';
+  let players: Player[] = [], selfId = '', following = '';
   class GemmaScene extends Phaser.Scene {
     private rendered = new Map<string, Actor>();
     private own?: Actor;
     private ready = false;
     private tiny = false;
+    private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
 
     constructor() { super({ key: 'gemma-village' }); }
 
@@ -32,7 +33,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         texture.refresh();
       }
       this.marker(world.sign, 'sign', '1B?', '#ffd88f');
-      this.marker(world.mayor, 'mayor', 'Gemma · NPC', '#e3c9ff');
+      this.scriptedMayor = this.marker(world.mayor, 'mayor', 'Gemma · pověst', '#e3c9ff');
       this.cameras.main.setBackgroundColor('#141a2a').setRoundPixels(true);
       this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize, this);
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -56,31 +57,34 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         color, backgroundColor: '#222134', padding: { x: 2, y: 1 }
       }).setDepth(3).setOrigin(.5, 1).setInteractive({ useHandCursor: true });
       tag.on('pointerdown', () => showLore(key));
+      return [sprite, tag];
     }
 
     private onResize() {
       const { width, height } = this.scale.gameSize;
       const fit = Math.min(width / (mapWidth + 18), height / (mapHeight + 18));
       this.tiny = width < 640;
-      const zoom = this.tiny ? Math.max(fit, Math.min(1.38, width / (size * 8))) : Math.max(.45, fit);
+      const zoom = (this.tiny || following) ? Math.max(fit, Math.min(1.38, width / (size * 8))) : Math.max(.45, fit);
       this.cameras.main.setZoom(zoom);
       this.update();
     }
 
     update() {
       const camera = this.cameras.main;
-      if (!this.own || !this.tiny) {
-        camera.centerOn(mapWidth / 2, mapHeight / 2);
-        return;
+      const target = (following && this.rendered.get(following)) || (this.tiny && this.own);
+      let x = mapWidth / 2, y = mapHeight / 2;
+      if (target) {
+        const halfWidth = camera.width / camera.zoomX / 2, halfHeight = camera.height / camera.zoomY / 2;
+        if (halfWidth < x) x = Phaser.Math.Clamp(target.actor.x, halfWidth, mapWidth - halfWidth);
+        if (halfHeight < y) y = Phaser.Math.Clamp(target.actor.y, halfHeight, mapHeight - halfHeight);
       }
-      const halfWidth = camera.width / camera.zoomX / 2;
-      const halfHeight = camera.height / camera.zoomY / 2;
-      const { x, y } = this.own.actor;
-      camera.centerOn(
-        halfWidth >= mapWidth / 2 ? mapWidth / 2 : Phaser.Math.Clamp(x, halfWidth, mapWidth - halfWidth),
-        halfHeight >= mapHeight / 2 ? mapHeight / 2 : Phaser.Math.Clamp(y, halfHeight, mapHeight - halfHeight)
-      );
+      camera.centerOn(x, y);
+      const screenX = String(Math.round(x)), screenY = String(Math.round(y));
+      if (parent.dataset.cameraX !== screenX) parent.dataset.cameraX = screenX;
+      if (parent.dataset.cameraY !== screenY) parent.dataset.cameraY = screenY;
     }
+
+    refreshCamera() { if (this.ready) this.onResize(); }
 
     refreshActors() {
       if (!this.ready) return;
@@ -91,11 +95,13 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
           this.rendered.delete(id);
         }
       }
+      const liveMayor = players.some(p => p.kind === 'ai' && p.role === 'mayor' && p.life_state !== 'offline');
+      for (const part of this.scriptedMayor ?? []) part.setVisible(!liveMayor);
       this.own = undefined;
       for (const player of players) {
         const mine = player.id === selfId;
         const pos = centerTile(player);
-        const prefix = player.kind === 'ai' ? 'AI · ' : player.kind === 'npc' ? 'NPC · ' : '';
+        const prefix = player.kind === 'ai' ? player.role === 'mayor' ? 'AI starostka · ' : 'AI · ' : player.kind === 'npc' ? 'NPC · ' : '';
         const label = prefix + [...player.nickname].slice(0, 15).join('') + ([...player.nickname].length > 15 ? '…' : '');
         const avatar = player.avatar === 'ember' || player.avatar === 'moss' || player.avatar === 'moon' ? player.avatar : undefined;
         const texture: SpriteKind = player.kind === 'ai' ? ('ai-' + (avatar ?? 'moon')) as SpriteKind
@@ -147,6 +153,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   observer.observe(parent);
   return {
     setPlayers(next, id) { players = next; selfId = id; scene.refreshActors(); },
+    follow(id) { following = id; scene.refreshCamera(); },
     destroy() { observer.disconnect(); game.destroy(true); }
   };
 }
