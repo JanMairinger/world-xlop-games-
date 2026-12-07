@@ -54,3 +54,5 @@ docker compose up -d      # pokračuj se stejnou .env
 ## XLOP GAME STUDIO
 
 Founded 7 December 2026. A project by [Xlop.cz](https://xlop.cz/).
+
+Obrazy API a webu nastavují čitelnost jen svých sestavených souborů, takže fungují i z kopie připravené s `umask 077`. Nezasahují do oprávnění hostitelské `.env` ani datového svazku. Síťové/IPAM výjimky si řeš vlastním nepřidávaným Compose override souborem.
