@@ -73,3 +73,33 @@ XLOP_E2E_OLLAMA_URL=http://127.0.0.1:11434 \
 Test počítá jen pohyb a repliku, které server opravdu zobrazil svědkovi
 ve hře. Nelze jej nahradit pouhým `200 OK` od modelu ani logem o přijmutí
 návrhu v Bridge. Nevyžaduje cloud, GPU ani Termux.
+
+## 0.3.0: konverzace, paměť a fikce
+
+Běžná CI spouští dva nezávislé Compose projekty na PostgreSQL 17, testuje
+v1/v2, odvolání souhlasu, izolaci, smazání paměti, oprávnění schválení,
+ochranu textového vykreslení a režimy mobil/desktop. Samostatný job založí
+svět v původní 0.2.1, vyzkouší obnovu zálohy do oddělené DB a přechod
+0.2.1 → 0.3.0 → 0.2.1 bez výměny svazku či nového párování.
+
+Live test je výslovně oddělený od CI: potřebuje **jednorázový lokální testovací**
+svět s pověřeným syntetickým správcem a běžící lokální Ollamu se staženou Gemmou.
+Seed si můžeš připravit z kořene repozitáře po instalaci e2e/requirements.txt:
+
+```bash
+umask 077
+export XLOP_E2E_URL=http://127.0.0.1:4173
+export XLOP_E2E_ADMIN_FILE=.env.lab-admin
+python e2e/seed_imagination.py "$XLOP_E2E_ADMIN_FILE" > .env.lab-roles
+# Soubor .env.lab-roles přidej jen do konfigurace svého izolovaného světa,
+# sám ověř název projektu a znovu vytvoř pouze jeho API.
+export XLOP_E2E_OLLAMA_URL=http://127.0.0.1:11434
+export XLOP_E2E_RESTART="docker compose restart api"
+python -m unittest discover -s e2e -p test_hallucination_live.py -v
+```
+
+Test zahřeje model, výslovně osloví postavu, položí navazující otázku na
+Lyrii, ověří pohyb, neověřenou legendu, lidské schválení a vytrvalost záznamu
+po restartu, pokud byl restart výslovně nakonfigurován. Soubor s laboratorním
+účtem nepublikuj. Kontrola samotného modelu bez účtu a bez světa:
+`python bridge/smoke_ollama.py --model gemma3:1b --rich`.

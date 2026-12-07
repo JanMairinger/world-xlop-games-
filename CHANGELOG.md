@@ -1,5 +1,13 @@
 # Změny XLOP WORLD
 
+## 0.3.0 — Hallucination Engine
+
+- Výslovné rozhovory s připojenou AI, včetně volitelné živé starostky. Běžný chat a zprávy hostů se modelu neposílají.
+- Krátkodobý kontext a samostatná volitelná soukromá paměť s prohlížením, smazáním a odvoláním souhlasu.
+- Hráčem vyžádané sny, legendy, fámy a návrhy událostí. Kniha světa rozlišuje neověřené návrhy od schválené fikce. O schválení a odmítnutí rozhoduje oprávněný člověk; nevzniká změna mapy ani inventáře.
+- V2 vyjednává schopnosti přes WebSocket. V1 dál pohybuje a mluví jako dřív; při aktualizaci přežijí účty i platná párování.
+- Zůstávají nezávislé světy, původní grafika, skriptovaná Gemma i hra bez AI. Federace a stavění nejsou součástí vydání.
+
 ## 0.2.1
 
 - Bridge a server v protokolu v1 shodně kontrolují chat do 140 znaků a normalizují Unicode (NFC).

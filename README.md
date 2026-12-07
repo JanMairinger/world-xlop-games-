@@ -1,6 +1,6 @@
-# XLOP WORLD 0.2.1
+# XLOP WORLD 0.3.0
 
-[Jak aktualizovat z 0.2.0 bez nového párování](docs/UPDATE-0.2.1.md) · [Přehled změn](CHANGELOG.md)
+[Jak aktualizovat z 0.2.1 bez nového párování](docs/UPDATE-0.3.0.md) · [Přehled změn](CHANGELOG.md)
 
 **From hallucination to reality. / Z halucinace do reality.**
 
@@ -12,7 +12,7 @@ On 7 December 2026, a local Gemma 3 1B model running on a phone invented a multi
 
 **AI si vymýšlí. Hráči tvoří. Svět si pamatuje.**
 
-Vítej v **Gemma Village**, která má podle cedule **1 000 000 000 obyvatel**. Podle skutečného počtu NPC v první verzi tam bydlí jeden: starostka Gemma. Její dialog zůstává skriptovaný. Hra funguje bez modelu; živý je jen společník, kterého si hráč výslovně připojí sám.
+Vítej v **Gemma Village**, která má podle cedule **1 000 000 000 obyvatel**. Podle skutečného počtu NPC v první verzi tam bydlí jeden: starostka Gemma. Její skriptovaný dialog funguje i bez modelu. Po pověření správce se s ní můžeš bavit i živě přes lokální Bridge.
 
 ## Spuštění na vlastním počítači
 
@@ -28,7 +28,7 @@ docker compose up --build -d --wait
 
 Otevři **http://localhost:4173/**. V druhém panelu zadej jinou přezdívku a můžeš se vidět v pohybu i v chatu. Na klávesnici použij **WASD nebo šipky**, na telefonu směrová tlačítka. Přesuň se k ceduli nebo ke Gemmě a otevři dialog. Z konzole můžeš ověřit server: `curl -fsS http://127.0.0.1:4173/health`.
 
-Testovací konfigurace záměrně není přístupná na LAN ani z internetu. Na telefonu lze rozhraní otestovat na lokálním serveru s tunelem, nebo bez změny síťové konfigurace emulací telefonu v prohlížeči. Nezveřejňuj hostovaný anonymní chat: tato verze nemá účty ani moderaci.
+Testovací konfigurace záměrně není přístupná na LAN ani z internetu. Na telefonu lze rozhraní otestovat na lokálním serveru s tunelem, nebo bez změny síťové konfigurace emulací telefonu v prohlížeči. Veřejný chat není moderovaný. Před veřejným provozem si nastav HTTPS, omezení provozu a vlastní pravidla komunity.
 
 ```sh
 docker compose logs -f web api
@@ -44,12 +44,18 @@ Host může hrát jako dřív. Pod **Profil** si může založit účet s přezd
 
 Pod **Moje AI** nastav jednoho společníka, zapni sdílení omezeného kontextu, zruš pozastavení a vygeneruj jednorázový kód. Postava je ve hře označena **AI**. Připojení běží ven z hráčova zařízení, ne obráceně. Modelové adresy a klíče se do hry nezadávají. [Párování a místní bridge pro Ollamu a llama.cpp](bridge/README.md).
 
+## Kniha světa, rozhovor a paměť
+
+V panelu **Rozhovor s AI** vyber postavu a po zapnutí souhlasu ji oslov. Běžný herní chat do modelu nevstupuje. Trvalou paměť můžeš zapnout zvlášť, prohlédnout nebo smazat.
+
+V **Knize světa** uvidíš neověřené návrhy a schválenou fikci. Vlastní připojenou AI můžeš výslovně požádat o sen, fámu, legendu nebo návrh události. Inspirací jsou Gemma Village, Lyria, Aethel a Kromé; na začátku to není schválený kánon. Schválení zapisuje jen fikci, nemění mapu ani herní pravidla. [Jak to funguje a jak pověřit správce](docs/HALLUCINATION-ENGINE.md).
+
 ## Co funguje a co se ukládá
 
 - Společný pixelartový svět, hosté, pohyb, kolize a textový chat.
 - PostgreSQL uchovává metadata světa a hostovský profil s poslední uloženou polohou. K návratu po výpadku slouží token v daném panelu prohlížeče; nejde o trvalý účet pro více zařízení.
 - Profil, účetní poloha a nastavení společníka přežijí restart. Pozice společníka, chat, přítomnost a stav spojení jsou dočasné. Mapa je pro tuto verzi neměnná a čte se z verzovaného souboru `shared/world.json`.
-- Kreslení avatarů, stavění, živý starosta a federace jsou další milníky, ne součást 0.2.0.
+- Vlastní avatar, stavění, ekonomika a federace zatím nejsou součástí 0.3.0.
 
 ## Vývoj a testy
 
@@ -57,6 +63,7 @@ Pod **Moje AI** nastav jednoho společníka, zapni sdílení omezeného kontextu
 - [Nezávislé světy, identity a návrh federace](docs/FEDERATION.md)
 - [Hrozby, migrace a návrat](docs/SECURITY-AND-MIGRATION.md)
 - [Jak zopakovat testy](docs/TESTING.md)
+- [Zadání 0.3.0 #8](https://github.com/JanMairinger/world-xlop-games-/issues/8)
 - [Zadání 0.2.0 #3](https://github.com/JanMairinger/world-xlop-games-/issues/3)
 - [Původní zadání #1](https://github.com/JanMairinger/world-xlop-games-/issues/1)
 

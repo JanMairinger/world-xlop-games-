@@ -68,3 +68,33 @@ zvolená modelem nebo mostem při souběhu. Volba `--diagnostics` přidá důvod
 a čas každého rozhodnutí, nikoli zprávu, prompt, token ani kontext.
 
 Aktualizace stávající instance a návrat: [postup 0.2.1](../docs/UPDATE-0.2.1.md).
+
+## 0.3.0: konverzace a kniha světa
+
+Most při spojení nabízí WebSocket podprotokol `xlop.bridge.v2`. Pokud ho
+starší server nevybere, zůstane pohyb a běžný chat v protokolu v1. Volba
+`run --legacy` nabídku v2 vypne. Pro aktualizaci mostu není nutné přepárovat.
+Výchozí spojení s modelem je stále pouze přes numerický loopback a ze světa
+nelze měnit adresu modelu.
+
+V2 má oddělené tahy pro scénu, přímou rozmluvu a návrh fikce. Rozmluva může
+lokálnímu modelu předat nejvýše pět textů z jednoho soukromého rozhovoru,
+pokud je autor dobrovolně sdílí, nikoli veřejný chat ani jiné rozhovory.
+Cizí BYOAI je jiná instalace a správce tam může mít vlastní záznamy; posílej
+jen to, co tomuto modelu chceš svěřit. Text je vstup pro fikci, nikoli
+oprávnění k nástrojům nebo příkazům. Návrh fikce nemění herní stav ani knihu
+automaticky. Server kontroluje všechny akce znovu.
+
+Diagnostika `AI outcome` znamená lokální validaci návrhu. V protokolu v2
+`AI server status=applied` až potvrzuje, že server akci provedl nebo uložil návrh (ne že ho schválil);
+`idle` značí bez akce, `rejected` její zamítnutí. Výpis neobsahuje věty,
+názvy, prompty, párovací údaje ani ID požadavků.
+
+```sh
+python bridge/smoke_ollama.py --model gemma3:1b --rounds 1 --rich
+```
+
+Toto je pouze zkouška místní inference se syntetickými daty: pohyb,
+pozdrav, návaznost na předchozí repliku o Lyrii a návrh legendy o Kromé.
+Nedotýká se běžící hry, databáze ani skutečných rozhovorů. Pokud čerstvě
+spuštěný model překročí časový limit, nech jej načíst a zkoušku zopakuj.

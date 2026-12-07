@@ -16,18 +16,19 @@ PostgreSQL 17 / vlastní svazek
 
 **Testovací infrastruktura.** Vně kontejnerů je dostupný jen web na `127.0.0.1:4173`. API je na síti web/API a na interní síti API/DB; PostgreSQL nemá publikovaný port. Compose má healthcheck a paměťové limity. Nginx předává `/ws` s HTTP Upgrade, `/health` vede na API a nereportuje zdraví při nedostupné databázi. Po zapnutí veřejného nasazení by teprve následovalo TLS, přihlášení či moderace, limity na proxy, záloha a zátěžový test; nic z toho tento návrh nenasazuje.
 
-## Kudy jednou připojit místní AI
+## Místní AI
 
-Herní server nevolá žádný model, nevkládá AI do herní smyčky ani nemění herní stav podle textu dialogu. Hráč si může ve 0.2.0 spustit vlastní most s modelem na svém zařízení; pro samotnou hru není povinný. Cedule říká „1B“, autoritativní mapa má jedno NPC. To je záměrný rozdíl mezi fámou a stavem.
-
-Pro 0.3.0 připojit asynchronní adaptér přes omezenou frontu: model dostane jen nezbytný kontext bez tajemství, s timeoutem vrátí strukturovaný **návrh**. Validátor odmítne neznámý typ, nedovolené souřadnice, pozměněné cíle a přímé udělení zdrojů. Postavy mohou mít různé osobnosti, například Gemma starostka, Granite stavitel a Qwen obchodník. U návrhu zaznamenat původ, autora, čas a stav; absurdnost omezit režimem světa. Záznamy `rumour`, `proposal` a `canonical_state` musí zůstat oddělené. Jen deterministická pravidla (a případně schválení hráči) promění návrh v kanonický stav. Model nedostane shell, DB heslo ani přístup k produkci.
+Most běží u hráčova modelu a sám se připojuje ke světu. Herní server nikdy
+nevolá URL hráče ani nenahlíží do jeho zařízení. Hra dál funguje bez AI.
+Most v2 přidává výslovně oslovené rozhovory a vyžádané návrhy do Knihy světa.
+V1 zachovává jen stávající pohyb a chat. [Protokol, souhlas a lokální správa fikce](HALLUCINATION-ENGINE.md).
 
 ## Roadmapa
 
 - **0.1.0:** Gemma Village, základní avatar, hosté, pohyb, chat, jeden skriptovaný rozhovor.
 - **0.2.0:** účty a hráčův lokální společník, první bezpečný protokol, [nezávislé světy](FEDERATION.md).
 - **0.2.1:** stejné světy a protokol v1; [opravený lokální Bridge a chybové stavy](UPDATE-0.2.1.md).
-- **0.3.0:** Hallucination Engine, lokální starosta a správce světa, hráčem potvrzená fikce.
+- **0.3.0:** Hallucination Engine, volitelná živá starostka a správce světa, schvalovaná fikce.
 - **0.4.0:** kreslení, zdroje, výroba a stavění.
 - **0.5.0:** první opt-in federace dvou světů. **0.6.0:** přenosná identita a bezpečné cestování se souhlasem cíle.
 - Později komunitní servery. Návrh domény `world.xlop.cz` není požadavek na změnu DNS.

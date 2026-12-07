@@ -12,20 +12,33 @@ BASE_CONTEXT = {
 }
 
 
-async def smoke(model_url, model, rounds):
+async def smoke(model_url, model, rounds, *, rich=False):
     diagnostics = Diagnostics(verbose=True)
     successes = 0
+    cases = [("move", BASE_CONTEXT, "move"), ("chat", BASE_CONTEXT, "chat")]
+    if rich:
+        basic = {key: BASE_CONTEXT[key] for key in ("world", "name", "personality")}
+        dialogue = basic | {"history": [
+            {"role": "human", "text": "Naše výprava míří do Lyrie."},
+            {"role": "ai", "text": "Cíl výpravy už známe."},
+            {"role": "human", "text": "Kam jsme chtěli putovat? Řekni jen název."},
+        ]}
+        lore = basic | {"category": "legend", "topic": "krome"}
+        cases.extend([("dialogue", dialogue, "chat"), ("lore", lore, "lore")])
     for _ in range(rounds):
-        for expected in ("move", "chat"):
-            action = await propose(BASE_CONTEXT, "ollama", model_url, model, None,
-                                   diagnostics, focus=expected)
+        for focus, context, expected in cases:
+            action = await propose(context, "ollama", model_url, model, None,
+                                   diagnostics, focus=focus)
             ok = action["type"] == expected
-            print(f"smoke expected={expected} actual={action['type']} match={'yes' if ok else 'no'}",
+            if focus == "dialogue":
+                ok = ok and "lyri" in action["text"].casefold()
+            print(f"smoke turn={focus} expected={expected} actual={action['type']} match={'yes' if ok else 'no'}",
                   flush=True)
             successes += ok
+    total = rounds * len(cases)
     diagnostics.report()
-    print(f"smoke {successes}/{rounds * 2}")
-    return 0 if successes == rounds * 2 else 1
+    print(f"smoke {successes}/{total}")
+    return 0 if successes == total else 1
 
 
 def main():
@@ -33,9 +46,10 @@ def main():
     parser.add_argument("--model-url", default="http://127.0.0.1:11434")
     parser.add_argument("--model", default="gemma3:1b")
     parser.add_argument("--rounds", type=int, choices=range(1, 21), default=3, metavar="1..20")
+    parser.add_argument("--rich", action="store_true", help="zkus i kontextovou repliku a fikci (v2)")
     args = parser.parse_args()
     try:
-        return asyncio.run(smoke(origin(args.model_url, provider=True), args.model, args.rounds))
+        return asyncio.run(smoke(origin(args.model_url, provider=True), args.model, args.rounds, rich=args.rich))
     except BridgeError as error:
         print(error, file=sys.stderr)
         return 2

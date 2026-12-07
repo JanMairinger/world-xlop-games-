@@ -1,4 +1,5 @@
 import './style.css';
+import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
 import { mountProfile, savedProfile, type Profile } from './profile';
 import { parsePacket, type ActorKind, type Player, type Point, type World } from './protocol';
@@ -27,6 +28,8 @@ const chatInput = node<HTMLInputElement>('#chat-input');
 const chatSend = node<HTMLButtonElement>('[data-testid=chat-send]');
 const chatLog = node('#chat-log');
 const dialog = node<HTMLDialogElement>('#lore-dialog');
+const liveMayor = node<HTMLButtonElement>('[data-testid=live-mayor]');
+const imagination = mountImagination(stopMoving);
 
 const storageKey = 'xlop-world-guest-v1';
 const accountKey = 'xlop-world-join-profile-v1';
@@ -103,8 +106,16 @@ function lore(what: 'sign' | 'mayor') {
   node('#lore-type').textContent = mayor ? 'MÍSTNÍ POVĚST · PŘEDEM NAPSANÝ DIALOG' : 'ZÁZNAM VESNICE · NEOVĚŘENO';
   node('#lore-title').textContent = mayor ? map.mayor.name : 'Cedule Gemma Village';
   node('#lore-body').textContent = mayor ? map.mayor.dialogue : map.sign.text;
+  liveMayor.hidden = true;
   dialog.showModal();
+  if (mayor && account) void imagination.refreshMayor().then(ready => {
+    if (dialog.open && node('#lore-title').textContent === map?.mayor.name) liveMayor.hidden = !ready;
+  });
 }
+liveMayor.addEventListener('click', () => {
+  dialog.close();
+  imagination.openMayor();
+});
 node('[data-testid=interact-mayor]').addEventListener('click', () => lore('mayor'));
 node('[data-testid=interact-sign]').addEventListener('click', () => lore('sign'));
 
@@ -134,6 +145,16 @@ function showPlayers(players: Player[]) {
     entry.dataset.x = String(p.x);
     entry.dataset.y = String(p.y);
     entry.textContent = (p.kind === 'ai' ? 'AI · ' : p.kind === 'npc' ? 'NPC · ' : '') + p.nickname + (p.id === self ? ' · ty' : '');
+    if (p.kind === 'ai' && account) {
+      const speak = document.createElement('button');
+      speak.type = 'button';
+      speak.className = 'text-btn actor-dialogue';
+      speak.dataset.testid = 'address-ai';
+      speak.textContent = 'Oslovit';
+      speak.setAttribute('aria-label', 'Oslovit AI: ' + p.nickname);
+      speak.addEventListener('click', () => imagination.openDialogue(p.id));
+      entry.append(speak);
+    }
     return entry;
   }));
   board?.setPlayers(actual, self);
@@ -172,6 +193,7 @@ function cancelReconnect() {
 }
 
 function leaveSession(preserveName = true) {
+  imagination.close();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
   releaseSocket();
