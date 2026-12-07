@@ -96,7 +96,10 @@ export function paintWorld(c: Context, world: World) {
   c.restore();
 }
 
-export function paintSprite(c: Context, kind: 'you' | 'guest' | 'mayor' | 'sign') {
+export const spriteKinds = ['you', 'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moss', 'ai-moon'] as const;
+export type SpriteKind = typeof spriteKinds[number];
+
+export function paintSprite(c: Context, kind: SpriteKind) {
   if (kind === 'sign') {
     rect(c, '#182932', 3, 18, 16, 3);
     rect(c, '#3a2932', 9, 7, 5, 13);
@@ -108,9 +111,27 @@ export function paintSprite(c: Context, kind: 'you' | 'guest' | 'mayor' | 'sign'
     rect(c, '#4c343b', 7, 8, 8, 1);
     return;
   }
-  const main = kind === 'you' ? '#f0b765' : kind === 'mayor' ? '#a981e1' : '#7cbbdd';
-  const light = kind === 'you' ? '#fbd89b' : kind === 'mayor' ? '#ddbcff' : '#abe2f7';
-  const dark = kind === 'you' ? '#9a6249' : kind === 'mayor' ? '#624c91' : '#425989';
+  const palette = kind.endsWith('ember') || kind === 'you' ? ['#f0b765', '#fbd89b', '#9a6249']
+    : kind.endsWith('moss') ? ['#83c796', '#b8f1ba', '#4b796c']
+    : kind === 'mayor' || kind.endsWith('moon') ? ['#a981e1', '#ddbcff', '#624c91']
+    : ['#7cbbdd', '#abe2f7', '#425989'];
+  const [main, light, dark] = palette;
+  if (kind.startsWith('ai-')) {
+    rect(c, '#192934', 4, 21, 16, 3);
+    rect(c, dark, 11, 3, 2, 4);
+    rect(c, '#80e7d8', 10, 1, 4, 2);
+    rect(c, '#252534', 5, 6, 14, 14);
+    rect(c, main, 6, 7, 12, 12);
+    rect(c, light, 7, 8, 10, 2);
+    rect(c, '#162836', 7, 11, 10, 5);
+    rect(c, '#80e7d8', 8, 12, 2, 2);
+    rect(c, '#80e7d8', 14, 12, 2, 2);
+    rect(c, dark, 4, 17, 3, 3);
+    rect(c, dark, 17, 17, 3, 3);
+    rect(c, light, 7, 20, 3, 2);
+    rect(c, light, 14, 20, 3, 2);
+    return;
+  }
   rect(c, '#192934', 4, 21, 16, 3);
   rect(c, '#252534', 7, 6, 10, 14);
   rect(c, '#272635', 7, 20, 10, 3);

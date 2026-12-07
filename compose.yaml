@@ -8,7 +8,7 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "127.0.0.1:4173:8080"
+      - "127.0.0.1:${WORLD_PORT:-4173}:8080"
     networks:
       - edge
     mem_limit: 96m
@@ -23,7 +23,8 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: "postgresql://xlop:${POSTGRES_PASSWORD:?copy .env.example and set POSTGRES_PASSWORD}@db:5432/xlop_world"
-      ALLOWED_ORIGINS: "http://127.0.0.1:4173,http://localhost:4173"
+      ALLOWED_ORIGINS: "${WORLD_ALLOWED_ORIGINS:-http://127.0.0.1:${WORLD_PORT:-4173},http://localhost:${WORLD_PORT:-4173}}"
+      COOKIE_SECURE: "${WORLD_COOKIE_SECURE:-0}"
     depends_on:
       db:
         condition: service_healthy

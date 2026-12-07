@@ -258,5 +258,7 @@ def test_postgres_restart_and_storage(tmp_path):
         with psycopg.connect(dsn) as conn:
             if conn.execute("SELECT to_regclass('xlop_guest')").fetchone()[0]:
                 conn.execute("DELETE FROM xlop_guest WHERE world_id = %s", (world_id,))
+            if conn.execute("SELECT to_regclass('xlop_instance_identity')").fetchone()[0]:
+                conn.execute("DELETE FROM xlop_instance_identity WHERE map_id = %s", (world_id,))
             if conn.execute("SELECT to_regclass('xlop_world')").fetchone()[0]:
                 conn.execute("DELETE FROM xlop_world WHERE id = %s", (world_id,))

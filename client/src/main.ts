@@ -1,6 +1,7 @@
 import './style.css';
 import { makeBoard, type Board } from './game';
-import { parsePacket, type Player, type Point, type World } from './protocol';
+import { mountProfile, savedProfile, type Profile } from './profile';
+import { parsePacket, type ActorKind, type Player, type Point, type World } from './protocol';
 
 const node = <T extends HTMLElement>(selector: string) => {
   const match = document.querySelector<T>(selector);
@@ -28,6 +29,14 @@ const chatLog = node('#chat-log');
 const dialog = node<HTMLDialogElement>('#lore-dialog');
 
 const storageKey = 'xlop-world-guest-v1';
+const accountKey = 'xlop-world-join-profile-v1';
+let account: Profile | undefined;
+function storeAccountMode(enabled: boolean) {
+  try { if (enabled) sessionStorage.setItem(accountKey, 'true'); else sessionStorage.removeItem(accountKey); } catch { /* Optional. */ }
+}
+function savedAccountMode() {
+  try { return sessionStorage.getItem(accountKey) === 'true'; } catch { return false; }
+}
 type Guest = { nickname: string; token?: string };
 type Status = 'offline' | 'joining' | 'online' | 'reconnecting';
 type LocalDirection = 'left' | 'right' | 'up' | 'down';
@@ -53,7 +62,7 @@ function setStatus(next: Status) {
     joining: 'Připojuji…', reconnecting: 'Obnovuji spojení…',
   }[next];
   const online = next === 'online';
-  const sessionShown = online || (next === 'reconnecting' && !!guest?.token);
+  const sessionShown = online || (next === 'reconnecting' && (!!guest?.token || !!account));
   joinForm.hidden = sessionShown;
   presence.hidden = !sessionShown;
   joinButton.disabled = next === 'joining' || next === 'reconnecting';
@@ -121,21 +130,23 @@ function showPlayers(players: Player[]) {
     entry.dataset.testid = 'player';
     entry.dataset.playerId = p.id;
     entry.dataset.self = String(p.id === self);
+    entry.dataset.kind = p.kind ?? 'human';
     entry.dataset.x = String(p.x);
     entry.dataset.y = String(p.y);
-    entry.textContent = p.nickname + (p.id === self ? ' · ty' : '');
+    entry.textContent = (p.kind === 'ai' ? 'AI · ' : p.kind === 'npc' ? 'NPC · ' : '') + p.nickname + (p.id === self ? ' · ty' : '');
     return entry;
   }));
   board?.setPlayers(actual, self);
 }
 
-function showChat(nickname: string, text: string) {
+function showChat(nickname: string, text: string, kind: ActorKind = 'human') {
   chatLog.querySelector('.chat-empty')?.remove();
   const closeToBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 34;
   const line = document.createElement('p');
   line.className = 'chat-entry';
+  line.dataset.kind = kind;
   const name = document.createElement('strong');
-  name.textContent = nickname + ': ';
+  name.textContent = (kind === 'ai' ? 'AI · ' : kind === 'npc' ? 'NPC · ' : '') + nickname + ': ';
   line.append(name, document.createTextNode(text));
   chatLog.append(line);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild?.remove();
@@ -165,6 +176,8 @@ function leaveSession(preserveName = true) {
   cancelReconnect();
   releaseSocket();
   guest = undefined;
+  account = undefined;
+  storeAccountMode(false);
   self = '';
   retries = 0;
   persistGuest();
@@ -183,7 +196,7 @@ function leaveSession(preserveName = true) {
 }
 
 function retry() {
-  if (!guest?.token) {
+  if (!guest?.token && !account) {
     leaveSession();
     notice('Vesnice teď neodpovídá. Zkus vstoupit znovu.');
     return;
@@ -195,9 +208,9 @@ function retry() {
 
 function connect() {
   cancelReconnect();
-  if (!guest || socket) return;
+  if ((!guest && !account) || socket) return;
   if (!navigator.onLine) { retry(); return; }
-  setStatus(guest.token ? 'reconnecting' : 'joining');
+  setStatus(guest?.token || (account && retries > 0) ? 'reconnecting' : 'joining');
   const ws = new URL('/ws', window.location.href);
   ws.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const active = new WebSocket(ws);
@@ -208,25 +221,41 @@ function connect() {
     retry();
   }, 6500);
   active.addEventListener('open', () => {
-    if (socket !== active || !guest) return;
-    send({ type: 'join', nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
+    if (socket !== active) return;
+    if (account) send({ type: 'join' });
+    else if (guest) send({ type: 'join', nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
   });
   active.addEventListener('close', () => {
     if (socket !== active) return;
     window.clearTimeout(welcomeTimer);
     socket = undefined;
-    retry();
+    if (account) {
+      const current = account;
+      void savedProfile().then(profile => {
+        if (account !== current || socket) return;
+        if (!profile || profile.id !== current.id) {
+          leaveSession(); notice('Přihlášení vypršelo. Otevři Profil a přihlas se znovu.');
+        } else retry();
+      }).catch(() => { if (account === current && !socket) retry(); });
+    } else retry();
   });
   active.addEventListener('message', event => {
-    if (socket !== active || !guest) return;
+    if (socket !== active || (!guest && !account)) return;
     const packet = parsePacket(event.data);
     if (!packet) return;
     if (packet.type === 'welcome') {
       window.clearTimeout(welcomeTimer);
       retries = 0;
       self = packet.selfId;
-      guest = { nickname: packet.players.find(p => p.id === self)?.nickname ?? guest.nickname, token: packet.resumeToken };
-      persistGuest();
+      if (account && packet.selfId !== account.id) {
+        leaveSession();
+        notice('Identita se změnila. Otevři Profil a přihlas se znovu.');
+        return;
+      }
+      if (guest) {
+        guest = { nickname: packet.players.find(p => p.id === self)?.nickname ?? guest.nickname, token: packet.resumeToken };
+        persistGuest();
+      }
       const previousMap = map;
       map = packet.world;
       if (!board || !previousMap || previousMap.id !== map.id || previousMap.tiles.join() !== map.tiles.join()) {
@@ -241,9 +270,9 @@ function connect() {
     } else if (packet.type === 'players') {
       if (state === 'online') showPlayers(packet.players);
     } else if (packet.type === 'chat') {
-      if (state === 'online') showChat(packet.nickname, packet.text);
+      if (state === 'online') showChat(packet.nickname, packet.text, packet.kind);
     } else if (packet.type === 'error') {
-      if (packet.code === 'session_active' && state === 'reconnecting') {
+      if (packet.code === 'session_active' && (state === 'reconnecting' || !!account)) {
         releaseSocket();
         notice('Předchozí spojení ještě končí. Zkouším to znovu.');
         retry();
@@ -252,6 +281,11 @@ function connect() {
       if (packet.code === 'invalid_resume') {
         leaveSession();
         notice('Tuto relaci už nejde obnovit. Vstup jako nový host.');
+        return;
+      }
+      if (account && ['auth_required', 'session_expired', 'invalid_session', 'invalid_auth'].includes(packet.code)) {
+        leaveSession();
+        notice('Přihlášení vypršelo. Otevři Profil a přihlas se znovu.');
         return;
       }
       if (state === 'joining') {
@@ -271,7 +305,7 @@ function connect() {
 }
 
 window.addEventListener('offline', () => {
-  if (!guest) return;
+  if (!guest && !account) return;
   releaseSocket();
   retry();
 });
@@ -311,7 +345,7 @@ chatForm.addEventListener('submit', event => {
 
 const repeatMs = 180;
 function step(direction: LocalDirection, pulse = false) {
-  if (state !== 'online' || dialog.open) return;
+  if (state !== 'online' || document.querySelector('dialog[open]')) return;
   // Do not accelerate by alternating devices or holding several keys.
   const now = performance.now();
   if (now - lastMove < (pulse ? 150 : 135)) return;
@@ -336,7 +370,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopM
 window.addEventListener('keydown', event => {
   const direction = keys[event.code];
   const target = event.target as HTMLElement | null;
-  if (!direction || state !== 'online' || dialog.open || event.altKey || event.ctrlKey ||
+  if (!direction || state !== 'online' || document.querySelector('dialog[open]') || event.altKey || event.ctrlKey ||
     event.metaKey || target?.matches('input, textarea, select, [contenteditable=true]')) return;
   event.preventDefault();
   if (event.repeat || heldKeys.has(event.code)) return;
@@ -366,8 +400,38 @@ for (const direction of Object.keys(steps) as LocalDirection[]) {
     if (event.detail === 0) step(direction);
   });
 }
-guest = readGuest();
-if (guest) {
-  nickInput.value = guest.nickname;
+function enterAccount(profile: Profile) {
+  if (account?.id === profile.id) return;
+  leaveSession(false);
+  account = profile;
+  storeAccountMode(true);
+  notice();
   connect();
+}
+
+mountProfile({
+  enter: enterAccount,
+  logout: () => { if (account) { leaveSession(false); notice('Profil odhlášen.'); } },
+  save: profile => {
+    if (account?.id === profile.id) {
+      account = profile;
+      releaseSocket();
+      retry();
+    }
+  },
+  stop: stopMoving,
+});
+
+if (savedAccountMode()) {
+  void savedProfile().then(profile => {
+    if (state !== 'offline' || guest || account) return;
+    if (profile) enterAccount(profile);
+    else storeAccountMode(false);
+  }).catch(() => notice('Profil se nepodařilo obnovit. Otevři ho a zkus to znovu.'));
+} else {
+  guest = readGuest();
+  if (guest) {
+    nickInput.value = guest.nickname;
+    connect();
+  }
 }

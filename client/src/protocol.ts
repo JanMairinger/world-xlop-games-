@@ -1,5 +1,6 @@
 export type Point = { x: number; y: number };
-export type Player = Point & { id: string; nickname: string };
+export type ActorKind = 'human' | 'ai' | 'npc';
+export type Player = Point & { id: string; nickname: string; kind?: ActorKind; avatar?: string };
 export type World = {
   id: string; name: string; tileSize: number; width: number; height: number;
   tiles: string[]; spawn: Point; founded?: string;
@@ -7,9 +8,9 @@ export type World = {
   sign: Point & { population: number; text: string };
 };
 export type Response =
-  | { type: 'welcome'; world: World; selfId: string; resumeToken: string; players: Player[] }
+  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; players: Player[] }
   | { type: 'players'; players: Player[] }
-  | { type: 'chat'; playerId: string; nickname: string; text: string }
+  | { type: 'chat'; playerId: string; nickname: string; text: string; kind?: ActorKind }
   | { type: 'error'; code: string; message: string };
 
 export function parsePacket(value: unknown): Response | null {
@@ -25,7 +26,7 @@ export function parsePacket(value: unknown): Response | null {
       case 'welcome': {
         const { world } = packet;
         return Array.isArray(packet.players) && typeof packet.selfId === 'string' &&
-          typeof packet.resumeToken === 'string' && world &&
+          (packet.resumeToken === undefined || typeof packet.resumeToken === 'string') && world &&
           Array.isArray(world.tiles) && world.width > 0 && world.width <= 100 &&
           world.height > 0 && world.height <= 100 && world.tileSize > 0 && world.tileSize <= 40 &&
           world.mayor && world.sign && world.spawn ? packet : null;

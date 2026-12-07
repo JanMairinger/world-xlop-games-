@@ -14,9 +14,16 @@ class Player:
     nickname: str
     x: int
     y: int
+    kind: str = "guest"
+    avatar: str = "ember"
 
     def public(self) -> dict[str, str | int]:
-        return {"id": self.id, "nickname": self.nickname, "x": self.x, "y": self.y}
+        details: dict[str, str | int] = {
+            "id": self.id, "nickname": self.nickname, "x": self.x, "y": self.y
+        }
+        if self.kind != "guest":
+            details.update(kind=self.kind, avatar=self.avatar)
+        return details
 
 
 class Store(Protocol):

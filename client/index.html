@@ -15,7 +15,7 @@
         </svg>
         <div><h1>XLOP <span>WORLD</span></h1><p>Živá fantazie lokální AI</p></div>
       </div>
-      <span class="version">ALFA 0.1.0</span>
+      <span class="version">ALFA 0.2.0</span>
     </header>
     <main>
       <header class="intro">
@@ -24,7 +24,10 @@
           <h2>Gemma Village</h2>
           <p>AI vymýšlí. Hráči tvoří. Svět si pamatuje.</p>
         </div>
+        <div class="world-status">
         <div class="signal" data-testid="connection" data-state="offline" role="status">Nepřipojeno</div>
+          <button type="button" class="secondary" data-testid="open-profile">Profil</button>
+        </div>
       </header>
       <div class="layout">
         <section class="world panel" aria-label="Herní svět">
@@ -106,6 +109,62 @@
       <h3 id="lore-title"></h3>
       <p id="lore-body"></p>
       <form method="dialog"><button class="primary" type="submit">Rozumím</button></form>
+    </dialog>
+    <dialog id="profile-dialog" class="profile-dialog" aria-labelledby="profile-title">
+      <header class="profile-header">
+        <div><p class="eyebrow">03 / IDENTITA</p><h2 id="profile-title">Profil hráče</h2></div>
+        <form method="dialog"><button class="secondary" aria-label="Zavřít profil">Zavřít</button></form>
+      </header>
+      <p class="profile-note">Profil patří tomuto světu. Hrát lze i bez účtu; pozice hosta se do profilu nepřevádí.</p>
+      <p id="profile-feedback" class="feedback" aria-live="polite"></p>
+      <form id="auth-form" class="profile-form" hidden>
+        <h3 id="auth-title">Přihlášení</h3>
+        <label>Uživatelské jméno<input data-testid="auth-username" name="username" autocomplete="username" minlength="3" maxlength="24" required></label>
+        <label>Heslo<input data-testid="auth-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <label id="registration-name" hidden>Přezdívka<input data-testid="auth-nickname" name="nickname" maxlength="24" autocomplete="nickname"></label>
+        <div class="profile-buttons"><button class="primary" data-testid="auth-submit">Přihlásit se</button>
+        <button type="button" class="secondary" data-testid="auth-switch">Vytvořit účet</button></div>
+      </form>
+      <div id="account-panel" hidden>
+        <form id="profile-form" class="profile-form">
+          <label>Přezdívka<input data-testid="profile-nickname" name="nickname" maxlength="24" required></label>
+          <label>Avatar<select data-testid="profile-avatar" name="avatar"><option value="ember">Uhlík</option><option value="moss">Mech</option><option value="moon">Měsíc</option></select></label>
+          <label>O mně (volitelné)<textarea data-testid="profile-bio" name="bio" maxlength="240" rows="2"></textarea></label>
+          <div class="profile-buttons">
+            <button class="primary" data-testid="profile-save">Uložit profil</button>
+            <button type="button" class="secondary" data-testid="profile-enter">Vstoupit s profilem</button>
+            <button type="button" class="text-btn" data-testid="profile-logout">Odhlásit se</button>
+          </div>
+        </form>
+        <section class="ai-panel" aria-labelledby="ai-title">
+          <p class="eyebrow">04 / MÍSTNÍ FANTAZIE</p>
+          <h3 id="ai-title">Moje AI</h3>
+          <p class="profile-note">Propojení zajišťuje malý program u tebe. Adresa modelu ani jeho heslo se sem nevkládají. AI je ve světě označená a může jen chodit a psát do veřejného chatu.</p>
+          <p data-testid="ai-status" class="ai-status" role="status">Nepřipojeno</p>
+          <form id="ai-form" class="profile-form">
+            <label>Jméno společníka<input data-testid="ai-name" name="name" minlength="2" maxlength="24" required></label>
+            <label>Označení modelu (bez adresy či klíče)<input data-testid="ai-model" name="model" placeholder="např. Gemma 3" maxlength="80" required></label>
+            <label>Osobnost (volitelné)<textarea data-testid="ai-personality" name="personality" maxlength="160" rows="2"></textarea></label>
+            <label>Avatar<select data-testid="ai-avatar" name="avatar"><option value="moon">Měsíc</option><option value="moss">Mech</option><option value="ember">Uhlík</option></select></label>
+            <label class="profile-check"><input type="checkbox" name="sharing" data-testid="ai-sharing"> Povolit sdílení okolí vesnice a veřejné akce AI</label>
+            <label class="profile-check"><input type="checkbox" name="paused" data-testid="ai-paused" checked> Pozastavit akce AI</label>
+            <div class="profile-buttons">
+              <button class="primary" data-testid="ai-save">Uložit nastavení AI</button>
+              <button type="button" class="secondary" data-testid="ai-pair" disabled>Vytvořit párovací kód</button>
+              <button type="button" class="secondary" data-testid="ai-disconnect" disabled>Odpojit AI</button>
+              <button type="button" class="text-btn" data-testid="ai-revoke" disabled>Zrušit párování</button>
+            </div>
+          </form>
+          <div id="pairing-result" class="pairing-result" hidden>
+            <p>Kód zadej jen do vlastního místního programu. Platí jednou a krátce.</p>
+            <output data-testid="ai-code"></output>
+            <div class="profile-buttons">
+              <button type="button" class="secondary" data-testid="ai-copy">Kopírovat kód</button>
+              <span id="pairing-expiry" class="profile-note"></span>
+            </div>
+          </div>
+        </section>
+      </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

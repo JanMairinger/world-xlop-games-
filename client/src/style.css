@@ -117,3 +117,32 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
 @media (pointer: coarse) {
   .touch-pad:not([hidden]) { display: grid; }
 }
+
+/* Account controls keep the village's existing panel, gold and violet palette. */
+.world-status { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:.45rem; }
+.world-status button { min-height:44px; }
+.profile-dialog { width:min(calc(100% - 1rem), 560px); max-height:calc(100dvh - 1rem); overflow:auto; padding:1rem; }
+.profile-dialog .profile-header { display:flex; align-items:flex-start; justify-content:space-between; gap:.7rem; }
+.profile-dialog h2 { font:800 1.65rem/1.15 var(--display); margin:.35rem 0; }
+.profile-dialog .profile-header form { margin:0; flex-shrink:0; }
+.profile-dialog .profile-header button { min-height:44px; }
+.profile-note { font-size:.86rem; color:var(--dim); margin:.45rem 0; }
+.profile-dialog .profile-form { display:grid; gap:.65rem; margin:.8rem 0 0; }
+.profile-form label:not(.profile-check) { display:grid; gap:.2rem; font-size:.84rem; color:var(--ink); }
+.profile-form select,.profile-form textarea { width:100%; min-height:44px; color:var(--ink); background:#111623; border:1px solid #4d4d67; border-radius:0; padding:.45rem .55rem; font:inherit; }
+.profile-form textarea { resize:vertical; }
+.profile-dialog .profile-buttons { display:flex; justify-content:flex-start; align-items:center; flex-wrap:wrap; gap:.45rem; }
+.profile-buttons button { min-height:44px; }
+.profile-check { display:flex; align-items:center; gap:.45rem; min-height:44px; font-size:.86rem; }
+.profile-check input { flex:0 0 28px; min-height:25px; width:28px; accent-color:var(--gold); }
+.ai-panel { border-top:1px solid var(--line); margin-top:1rem; padding-top:.85rem; }
+.ai-status { color:var(--violet); font-weight:700; font-size:.9rem; }
+.pairing-result { border:1px solid var(--line); padding:.75rem; margin-top:.75rem; overflow-wrap:anywhere; }
+.pairing-result output { display:block; font-family:var(--display); color:var(--gold); padding:.35rem 0; user-select:all; }
+.player[data-kind=ai]::before { background:#80e7d8; border-radius:50%; transform:none; }
+.chat-entry[data-kind=ai] strong { color:#80e7d8; }
+@media (max-width:440px) {
+  .intro { flex-wrap:wrap; }
+  .world-status { justify-content:flex-start; }
+  .profile-dialog { padding:.85rem; }
+}

@@ -1,0 +1,456 @@
+"""One owner-controlled companion per world profile. No server-side model calls."""
+import asyncio
+from collections import defaultdict, deque
+from contextlib import suppress
+from dataclasses import dataclass, field
+import hashlib
+import json
+import re
+import secrets
+import time
+import unicodedata
+import uuid
+
+from anyio import CancelScope
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from psycopg.rows import dict_row
+
+PAIR_SECONDS = 120
+LEASE_SECONDS = 7 * 86400
+MODEL_TIMEOUT = 30
+CONTEXT_INTERVAL = 2.0
+MAX_ONLINE = 16
+MAX_FRAME = 4096
+MAX_ACTIONS = 12
+ACTION_WINDOW = 60.0
+AVATARS = frozenset({"ember", "moss", "moon"})
+ALPHABET = re.compile(r"[A-Za-z0-9_-]+\Z", re.ASCII)
+
+
+def _digest(value):
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def _has_secret(value, size):
+    return isinstance(value, str) and len(value) == size and bool(ALPHABET.fullmatch(value))
+
+
+def _text(value, maximum, minimum=0):
+    if (not isinstance(value, str) or len(value) > maximum or
+            any(unicodedata.category(c).startswith("C") for c in value)):
+        raise ValueError("Invalid text")
+    value = unicodedata.normalize("NFC", value.strip())
+    if not minimum <= len(value) <= maximum:
+        raise ValueError("Invalid text length")
+    return value
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate key")
+        result[key] = value
+    return result
+
+
+def _strict_json(raw):
+    return json.loads(raw, object_pairs_hook=_unique_pairs)
+
+
+def validate_settings(data, first=False):
+    if not isinstance(data, dict) or not data or data.keys() - {
+        "name", "model", "personality", "avatar", "sharing", "paused"
+    } or (first and not {"name", "model"} <= data.keys()):
+        raise ValueError("Invalid companion settings")
+    cleaned = {}
+    for key, value in data.items():
+        if key in ("sharing", "paused"):
+            if type(value) is not bool:
+                raise ValueError("Invalid consent switch")
+            cleaned[key] = value
+        elif key == "avatar":
+            if not isinstance(value, str) or value not in AVATARS:
+                raise ValueError("Unknown avatar")
+            cleaned[key] = value
+        else:
+            minimum, maximum = {"name": (2, 24), "model": (1, 80), "personality": (0, 160)}[key]
+            cleaned[key] = _text(value, maximum, minimum)
+            if key == "model" and any(part in cleaned[key] for part in ("://", "@", "?", "#", "\\")):
+                raise ValueError("Use a model label, not a URL or credentials")
+    return cleaned
+
+
+def validate_proposal(data, request_id):
+    if (not isinstance(data, dict) or set(data) != {"type", "requestId", "action"}
+        or data["type"] != "proposal" or data["requestId"] != request_id):
+        raise ValueError("Unknown proposal or request")
+    a = data["action"]
+    if not isinstance(a, dict):
+        raise ValueError("Invalid action")
+    if a == {"type": "idle"}:
+        return a
+    if a.get("type") == "chat" and set(a) == {"type", "text"}:
+        return {"type": "chat", "text": _text(a["text"], 140, 1)}
+    if a.get("type") == "move" and set(a) == {"type", "dx", "dy"}:
+        dx, dy = a["dx"], a["dy"]
+        if type(dx) is int and type(dy) is int and abs(dx) + abs(dy) == 1:
+            return {"type": "move", "dx": dx, "dy": dy}
+    raise ValueError("Action not allowed")
+
+
+def _safe_context(values):
+    """Project only a companion's tile and legal cardinal exits to its model."""
+    x, y = values.get("x"), values.get("y")
+    if type(x) is not int or type(y) is not int or not (0 <= x < 4096 and 0 <= y < 4096):
+        raise ValueError("Invalid tile")
+    exits = []
+    for move in values.get("exits", [])[:4]:
+        if not isinstance(move, dict):
+            continue
+        dx, dy = move.get("dx"), move.get("dy")
+        if type(dx) is int and type(dy) is int and abs(dx) + abs(dy) == 1:
+            exits.append({"dx": dx, "dy": dy})
+    return {"x": x, "y": y, "exits": exits}
+
+
+@dataclass
+class Active:
+    actor: dict
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+class CompanionService:
+    def __init__(self, store, identity, origins, on_actor, world_name):
+        self.store, self.identity, self.origins = store, identity, origins
+        self.on_actor, self.world_name = on_actor, world_name
+        # The authoritative server is a single worker. This lock serializes
+        # policy, token changes and actor execution across all entry points.
+        self.lock = asyncio.Lock()
+        self.active = {}
+        self.action_windows = {}
+        self.exchange_window = deque()
+        self.exchange_hosts = defaultdict(deque)
+        self.pair_windows = defaultdict(deque)
+        self.router = APIRouter(prefix="/api/v1")
+        self.router.add_api_route("/companion", self.get, methods=["GET"])
+        self.router.add_api_route("/companion", self.put, methods=["PUT"])
+        self.router.add_api_route("/companion/pair", self.pair, methods=["POST"])
+        self.router.add_api_route("/companion/revoke", self.revoke, methods=["POST"])
+        self.router.add_api_route("/companion/disconnect", self.disconnect, methods=["POST"])
+        self.router.add_api_route("/bridge/exchange", self.exchange, methods=["POST"])
+        self.router.add_api_websocket_route("/bridge", self.bridge)
+
+    async def initialize(self):
+        async with await self.store.connect() as conn:
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS xlop_companion (
+                    id uuid PRIMARY KEY,
+                    owner_id uuid NOT NULL UNIQUE REFERENCES xlop_profile(id),
+                    world_id uuid NOT NULL REFERENCES xlop_instance_identity(namespace_id),
+                    name varchar(24) NOT NULL,
+                    model varchar(80) NOT NULL,
+                    personality varchar(160) NOT NULL DEFAULT '',
+                    avatar varchar(12) NOT NULL DEFAULT 'moon',
+                    paused boolean NOT NULL DEFAULT true,
+                    sharing boolean NOT NULL DEFAULT false,
+                    pair_hash char(64) UNIQUE,
+                    pair_expiry timestamptz,
+                    lease_hash char(64) UNIQUE,
+                    lease_expiry timestamptz
+                )
+            """)
+
+    async def _profile(self, request: Request):
+        # GET exposes private owner configuration, not a public profile field.
+        # Origin is required for every mutation and checked when present on GET.
+        origin = request.headers.get("origin")
+        if (request.method != "GET" or origin is not None) and origin not in self.origins:
+            raise HTTPException(403, "Origin not allowed")
+        profile = await self.identity.resolve(request.cookies.get(self.identity.cookie_name))
+        if profile is None:
+            raise HTTPException(401, "Sign in first")
+        return profile
+
+    @staticmethod
+    async def _body(request: Request):
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+            raise HTTPException(415, "JSON expected")
+        chunks = bytearray()
+        try:
+            async for part in request.stream():
+                if len(chunks) + len(part) > 1024:
+                    raise HTTPException(413, "Request too large")
+                chunks.extend(part)
+            return _strict_json(chunks)
+        except (ValueError, RecursionError):
+            raise HTTPException(422, "Invalid companion request") from None
+
+    @staticmethod
+    async def _row(conn, statement, params):
+        async with conn.cursor(row_factory=dict_row) as cursor:
+            await cursor.execute(statement, params)
+            return await cursor.fetchone()
+
+    async def _owner_row(self, conn, profile):
+        return await self._row(conn, """
+            SELECT *, (lease_expiry > now()) AS lease_active,
+                   (pair_expiry > now()) AS pair_active
+            FROM xlop_companion WHERE owner_id=%s AND world_id=%s
+        """, (profile["id"], profile["worldId"]))
+
+    def _public(self, row):
+        if row is None:
+            return None
+        return {key: row[key] for key in ("name", "model", "personality", "avatar", "paused", "sharing")} | {
+            "id": str(row["id"]), "connected": bool(row.get("lease_active", False)) and str(row["id"]) in self.active,
+            "paired": bool(row.get("lease_active", False)),
+        }
+
+    @staticmethod
+    def _actor(row):
+        return {key: row[key] for key in ("name", "model", "personality", "avatar")} | {
+            "id": str(row["id"]), "ownerId": str(row["owner_id"]), "worldId": str(row["world_id"]), "kind": "ai",
+        }
+
+    async def _stop(self, key):
+        current = self.active.pop(key, None)
+        if current:
+            current.stop.set()
+            await self.on_actor(current.actor, {"type": "disconnect"})
+
+    @staticmethod
+    def _spend(window, limit, seconds, now):
+        while window and now - window[0] >= seconds:
+            window.popleft()
+        if len(window) >= limit:
+            return False
+        window.append(now)
+        return True
+
+    @staticmethod
+    def _prune(table, retention, now):
+        # Reconnects do not get a fresh quota, but stale keys remain bounded.
+        for key in list(table):
+            if not table[key] or now - table[key][-1] >= retention:
+                del table[key]
+
+    async def get(self, request: Request):
+        profile = await self._profile(request)
+        async with await self.store.connect() as conn:
+            row = await self._owner_row(conn, profile)
+        return {"companion": self._public(row)}
+
+    async def put(self, request: Request):
+        profile = await self._profile(request)
+        body = await self._body(request)
+        async with self.lock:
+            async with await self.store.connect() as conn:
+                existing = await self._owner_row(conn, profile)
+                try:
+                    settings = validate_settings(body, first=existing is None)
+                except ValueError:
+                    raise HTTPException(422, "Invalid companion settings") from None
+                values = {
+                    "name": "", "model": "", "personality": "", "avatar": "moon",
+                    "paused": True, "sharing": False,
+                }
+                if existing:
+                    values.update({key: existing[key] for key in values})
+                values.update(settings)
+                # Settings are data only. Fixed SQL fields, no provider endpoints.
+                await conn.execute("""
+                    INSERT INTO xlop_companion (id, owner_id, world_id, name, model, personality, avatar, paused, sharing)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT (owner_id) DO UPDATE SET
+                    name=EXCLUDED.name, model=EXCLUDED.model, personality=EXCLUDED.personality,
+                    avatar=EXCLUDED.avatar, paused=EXCLUDED.paused, sharing=EXCLUDED.sharing
+                    WHERE xlop_companion.world_id=EXCLUDED.world_id
+                """, (uuid.uuid4(), profile["id"], profile["worldId"], *values.values()))
+                row = await self._owner_row(conn, profile)
+            # If sharing/pause changed, removing presence is synchronous with the API response.
+            if row["paused"] or not row["sharing"]:
+                await self._stop(str(row["id"]))
+        return {"companion": self._public(row)}
+
+    async def pair(self, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        profile = await self._profile(request)
+        async with self.lock:
+            now = time.monotonic()
+            self._prune(self.pair_windows, 60, now)
+            if not self._spend(self.pair_windows[profile["id"]], 5, 60, now):
+                raise HTTPException(429, "Too many pairing requests")
+            code = secrets.token_urlsafe(16)
+            async with await self.store.connect() as conn:
+                cursor = await conn.execute("""
+                    UPDATE xlop_companion SET pair_hash=%s, pair_expiry=now()+(%s * INTERVAL '1 second')
+                    WHERE owner_id=%s AND world_id=%s
+                """, (_digest(code), PAIR_SECONDS, profile["id"], profile["worldId"]))
+                if cursor.rowcount != 1:
+                    raise HTTPException(404, "Create a companion first")
+        return {"code": code, "expiresIn": PAIR_SECONDS}
+
+    async def revoke(self, request: Request):
+        return await self._owner_stop(request, revoke=True)
+
+    async def disconnect(self, request: Request):
+        return await self._owner_stop(request, revoke=False)
+
+    async def _owner_stop(self, request, revoke):
+        profile = await self._profile(request)
+        async with self.lock:
+            async with await self.store.connect() as conn:
+                row = await self._owner_row(conn, profile)
+                if row is None:
+                    raise HTTPException(404, "Create a companion first")
+                if revoke:
+                    await conn.execute("""UPDATE xlop_companion SET paused=true,
+                        pair_hash=NULL,pair_expiry=NULL,lease_hash=NULL,lease_expiry=NULL WHERE id=%s""", (row["id"],))
+                else:
+                    await conn.execute("UPDATE xlop_companion SET paused=true WHERE id=%s", (row["id"],))
+                row = await self._owner_row(conn, profile)
+            await self._stop(str(row["id"]))
+        return {"companion": self._public(row)}
+
+    async def exchange(self, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if "origin" in request.headers or request.url.query:
+            raise HTTPException(403, "Bridge CLI only")
+        data = await self._body(request)
+        async with self.lock:
+            now = time.monotonic()
+            host = request.client.host if request.client else "unknown"
+            self._prune(self.exchange_hosts, 60, now)
+            if not self._spend(self.exchange_window, 60, 60, now) or not self._spend(self.exchange_hosts[host], 12, 60, now):
+                raise HTTPException(429, "Too many exchanges")
+            code = data.get("code") if isinstance(data, dict) and set(data) == {"code"} else None
+            if not _has_secret(code, 22):
+                raise HTTPException(401, "Invalid or expired pairing code")
+            lease = secrets.token_urlsafe(32)
+            async with await self.store.connect() as conn:
+                row = await self._row(conn, """
+                    UPDATE xlop_companion SET pair_hash=NULL,pair_expiry=NULL,
+                        lease_hash=%s,lease_expiry=now()+(%s * INTERVAL '1 second')
+                    WHERE pair_hash=%s AND pair_expiry > now()
+                    RETURNING id
+                """, (_digest(lease), LEASE_SECONDS, _digest(code)))
+            if row is None:
+                raise HTTPException(401, "Invalid or expired pairing code")
+            await self._stop(str(row["id"]))
+        return {"token": lease, "expiresIn": LEASE_SECONDS}
+
+    async def _leased(self, token_hash):
+        async with await self.store.connect() as conn:
+            return await self._row(conn, """
+                SELECT * FROM xlop_companion WHERE lease_hash=%s AND lease_expiry > now()
+                  AND sharing=true AND paused=false
+            """, (token_hash,))
+
+    async def _frame(self, ws, current):
+        # Cancel a slow model's read immediately on pause/revoke/disconnect.
+        rx = asyncio.create_task(ws.receive())
+        stop = asyncio.create_task(current.stop.wait())
+        try:
+            done, _ = await asyncio.wait((rx, stop), timeout=MODEL_TIMEOUT, return_when=asyncio.FIRST_COMPLETED)
+            if stop in done:
+                return None
+            if rx not in done:
+                raise TimeoutError("Model did not reply in time")
+            frame = rx.result()
+            if frame.get("type") == "websocket.disconnect":
+                raise WebSocketDisconnect(frame.get("code", 1000))
+            text = frame.get("text")
+            if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_FRAME:
+                raise ValueError("Invalid frame")
+            return _strict_json(text)
+        finally:
+            for task in (rx, stop):
+                if not task.done():
+                    task.cancel()
+                with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
+                    await task
+
+    async def bridge(self, ws: WebSocket):
+        auth = ws.headers.get("authorization", "")
+        raw = auth.removeprefix("Bearer ")
+        if ("origin" in ws.headers or ws.url.query or "cookie" in ws.headers
+            or not auth.startswith("Bearer ") or not _has_secret(raw, 43)):
+            await ws.close(code=1008)
+            return
+        token_hash = _digest(raw)
+        current, key = None, None
+        accepted = False
+        close_code = 1008
+        try:
+            async with self.lock:
+                row = await self._leased(token_hash)
+                if row is None or len(self.active) >= MAX_ONLINE:
+                    await ws.close(code=1008)
+                    return
+                key = str(row["id"])
+                if key in self.active:
+                    await ws.close(code=1008)
+                    return
+                actor = self._actor(row)
+                context = await self.on_actor(actor, {"type": "connect"})
+                if context is None:
+                    await ws.close(code=1013)
+                    return
+                current = Active(actor)
+                self.active[key] = current
+                await ws.accept()
+                accepted = True
+            while not current.stop.is_set():
+                async with self.lock:
+                    row = await self._leased(token_hash)
+                    if row is None or current.stop.is_set():
+                        break
+                    current.actor = self._actor(row)
+                    values = await self.on_actor(current.actor, {"type": "context"})
+                    if values is None:
+                        break
+                    world = values.get("world", self.world_name)
+                    context = {
+                        "world": _text(world, 80, 1),
+                        "name": current.actor["name"],
+                        "personality": current.actor["personality"],
+                        **_safe_context(values),
+                    }
+                request_id = secrets.token_urlsafe(12)
+                await asyncio.wait_for(ws.send_json({
+                    "type": "context", "version": 1, "requestId": request_id, "context": context,
+                }), 3)
+                frame = await self._frame(ws, current)
+                if frame is None:
+                    break
+                proposal = validate_proposal(frame, request_id)
+                async with self.lock:
+                    # Re-read expiry and consent just before applying the action,
+                    # within the same lock as all pause/revocation operations.
+                    row = await self._leased(token_hash)
+                    if row is None or self.active.get(key) is not current or current.stop.is_set():
+                        break
+                    now = time.monotonic()
+                    self._prune(self.action_windows, ACTION_WINDOW, now)
+                    if proposal["type"] != "idle" and self._spend(
+                        self.action_windows.setdefault(key, deque()), MAX_ACTIONS, ACTION_WINDOW, now
+                    ):
+                        await self.on_actor(self._actor(row), proposal)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(current.stop.wait(), CONTEXT_INTERVAL)
+        except TimeoutError:
+            close_code = 1013
+        except WebSocketDisconnect:
+            close_code = 1000
+        except (RuntimeError, ValueError, RecursionError):
+            pass
+        finally:
+            with CancelScope(shield=True):
+                if current is not None:
+                    async with self.lock:
+                        if self.active.get(key) is current:
+                            await self._stop(key)
+                if accepted:
+                    with suppress(RuntimeError, TimeoutError):
+                        await asyncio.wait_for(ws.close(code=close_code), 1)

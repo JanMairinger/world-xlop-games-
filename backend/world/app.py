@@ -23,6 +23,7 @@ from psycopg import Error as DatabaseError
 
 from .map_data import DEFAULT_WORLD_PATH, WorldMap, load_world
 from .storage import Player, PostgresStore, Store
+from .events import event_envelope
 
 MAX_PEERS = 32
 MAX_FRAME_BYTES = 4096
@@ -31,6 +32,10 @@ JOIN_TIMEOUT = 10.0
 MOVE_INTERVAL = 0.125
 CHAT_COUNT = 5
 CHAT_WINDOW = 10.0
+ACCOUNT_POLL = 2.0
+MAX_AI = 16
+AI_MOVE_INTERVAL = 1.0
+AI_CHAT_WINDOW = 20.0
 LOCAL_ORIGINS = "http://127.0.0.1:5173,http://localhost:5173"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}", flags=re.ASCII)
 LOG = logging.getLogger(__name__)
@@ -71,6 +76,7 @@ def normalized_chat(value: object) -> str | None:
 class Peer:
     player: Player | None = None
     messages: asyncio.Queue[dict[str, Any]] = field(default_factory=lambda: asyncio.Queue(32))
+    token: str | None = None
     overload: asyncio.Event = field(default_factory=asyncio.Event)
     attempted_moves_at: float = float("-inf")
     chats_at: deque[float] = field(default_factory=deque)
@@ -98,14 +104,19 @@ def within_window(history: deque[float], now: float, limit: int, window: float) 
 
 
 class Hub:
-    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float]) -> None:
+    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None) -> None:
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
+        self.companions: dict[str, Peer] = {}
+        self.identity = identity
+        self.world_id = identity.world_id if identity else None
         self.open_sockets = 0
 
     def snapshot(self) -> list[dict[str, Any]]:
-        return [peer.player.public() for peer in self.connected.values() if peer.player is not None]
+        return [peer.player.public() for peer in
+                (*self.connected.values(), *self.companions.values())
+                if peer.player is not None]
 
     def broadcast(self, message: dict[str, Any], *, except_peer: Peer | None = None) -> None:
         for peer in self.connected.values():
@@ -122,14 +133,109 @@ class Hub:
                 del self.connected[player.id]
                 self.broadcast_players()
 
-    async def dispatch(self, peer: Peer, data: dict[str, Any]) -> None:
+    async def validate_session(self, peer: Peer) -> bool:
+        if peer.token is None:
+            return True
+        assert self.identity is not None
+        profile = await self.identity.resolve(peer.token)
+        async with self.lock:
+            player = peer.player
+            if (not profile or not player or profile["id"] != player.id
+                    or self.connected.get(player.id) is not peer):
+                return False
+            if (player.nickname, player.avatar) != (profile["nickname"], profile["avatar"]):
+                peer.player = replace(player, nickname=profile["nickname"], avatar=profile["avatar"])
+                self.broadcast_players()
+            return True
+
+    async def companion_action(self, actor: dict, action: dict) -> dict | None:
+        # Only the authenticated in-process CompanionService invokes this seam.
+        # This block performs deterministic collision and action checks; it
+        # never contacts the bridge or the model.
+        async with self.lock:
+            actor_id, kind = actor["id"], action["type"]
+            if actor["worldId"] != self.world_id or actor["kind"] != "ai":
+                return None
+            if kind == "disconnect":
+                if self.companions.pop(actor_id, None) is not None:
+                    self.broadcast_players()
+                return None
+            peer = self.companions.get(actor_id)
+            if kind == "connect":
+                if peer or len(self.companions) >= MAX_AI or actor_id in self.connected:
+                    return None
+                owner = self.connected.get(actor["ownerId"])
+                near_x, near_y = ((owner.player.x, owner.player.y)
+                                  if owner and owner.player else self.world.spawn)
+                occupied = {(p["x"], p["y"]) for p in self.snapshot()}
+                # Prefer a distinct nearby tile so the owner and companion stay
+                # visibly separate when the companion first appears.
+                nearby = ((near_x + dx, near_y + dy)
+                          for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+                tile = next((p for p in nearby if p not in occupied and self.world.passable(*p)), None)
+                if tile is None:
+                    tile = next(((x, y) for y in range(self.world.height)
+                                 for x in range(self.world.width)
+                                 if (x, y) not in occupied and self.world.passable(x, y)), None)
+                    if tile is None:
+                        return None
+                peer = Peer(player=Player(actor_id, actor["name"], *tile, "ai", actor["avatar"]))
+                self.companions[actor_id] = peer
+                self.broadcast_players()
+            if peer is None or peer.player is None:
+                return None
+            player = peer.player
+            if (player.nickname, player.avatar) != (actor["name"], actor["avatar"]):
+                peer.player = player = replace(player, nickname=actor["name"], avatar=actor["avatar"])
+                self.broadcast_players()
+            if kind in {"connect", "context"}:
+                return {
+                    "world": self.world.data["name"],
+                    "x": player.x,
+                    "y": player.y,
+                    "exits": [{"dx": dx, "dy": dy} for dx, dy in
+                              ((1, 0), (0, 1), (-1, 0), (0, -1))
+                              if self.world.passable(player.x + dx, player.y + dy)],
+                }
+            now = self.clock()
+            if kind == "move" and set(action) == {"type", "dx", "dy"}:
+                dx, dy = action["dx"], action["dy"]
+                if (type(dx) is not int or type(dy) is not int or abs(dx) + abs(dy) != 1
+                        or now - peer.attempted_moves_at < AI_MOVE_INTERVAL):
+                    return {"accepted": False}
+                peer.attempted_moves_at = now
+                if not self.world.passable(player.x + dx, player.y + dy):
+                    return {"accepted": False}
+                peer.player = replace(player, x=player.x + dx, y=player.y + dy)
+                self.broadcast_players()
+                return {"accepted": True}
+            if kind == "chat" and set(action) == {"type", "text"}:
+                text = normalized_chat(action["text"])
+                if text is not None and within_window(peer.chats_at, now, 2, AI_CHAT_WINDOW):
+                    self.broadcast_chat(player, text)
+                    return {"accepted": True}
+            return {"accepted": False}
+
+    def broadcast_chat(self, player: Player, text: str) -> None:
+        packet = {
+            "type": "chat", "playerId": player.id,
+            "nickname": player.nickname, "text": text,
+        }
+        if player.kind != "guest" and self.world_id:
+            packet.update(
+                kind=player.kind,
+                event=event_envelope(self.world_id, player.id, player.kind, "chat", {"text": text}),
+            )
+        self.broadcast(packet)
+
+    async def dispatch(self, peer: Peer, data: dict[str, Any], cookie: str | None = None) -> None:
         async with self.lock:
             kind = data.get("type")
             if peer.player is None:
                 if kind != "join":
                     peer.error("join_required", "Join Gemma Village first.")
                 else:
-                    await self.join(peer, data)
+                    await self.join(peer, data, cookie)
             elif kind == "move":
                 await self.move(peer, data)
             elif kind == "chat":
@@ -137,11 +243,27 @@ class Hub:
             else:
                 peer.error("unknown_message", "Unsupported message type.")
 
-    async def join(self, peer: Peer, data: dict[str, Any]) -> None:
+    async def join(self, peer: Peer, data: dict[str, Any], cookie: str | None = None) -> None:
         if data.keys() - {"type", "nickname", "resumeToken"}:
             peer.error("invalid_join", "Unsupported join fields.")
             return
-        if "resumeToken" in data:
+        token = None
+        if data.keys() == {"type"} and self.identity is not None:
+            profile = await self.identity.resolve(cookie)
+            if profile is None:
+                peer.error("auth_required", "Sign in before joining as a player.")
+                return
+            player_id = profile["id"]
+            if player_id in self.connected:
+                peer.error("session_active", "This player is already connected.")
+                return
+            x, y = await self.identity.position(player_id, self.world.spawn)
+            if not self.world.passable(x, y):
+                x, y = self.world.spawn
+                await self.identity.move(player_id, x, y)
+            player = Player(player_id, profile["nickname"], x, y, "human", profile["avatar"])
+            peer.token = cookie
+        elif "resumeToken" in data:
             token = data["resumeToken"]
             if not isinstance(token, str) or not TOKEN_PATTERN.fullmatch(token):
                 peer.error("invalid_resume", "That saved guest session cannot be resumed.")
@@ -168,8 +290,14 @@ class Hub:
         peer.player = player
         self.connected[player.id] = peer
         peer.send({
-            "type": "welcome", "selfId": player.id, "resumeToken": token,
-            "world": self.world.data, "players": self.snapshot(),
+            "type": "welcome", "selfId": player.id,
+            **({"resumeToken": token} if token is not None else {}),
+            "protocolVersion": 1, "worldId": self.world_id,
+            "world": {
+                **self.world.data,
+                "mayor": {**self.world.data["mayor"], "kind": "npc"},
+            },
+            "players": self.snapshot(),
         })
         self.broadcast_players(except_peer=peer)
 
@@ -189,7 +317,10 @@ class Hub:
         if not self.world.passable(new.x, new.y):
             peer.error("blocked", "You cannot walk there.")
             return
-        await self.store.move_player(self.world.id, new)
+        if new.kind == "human":
+            await self.identity.move(new.id, new.x, new.y)
+        else:
+            await self.store.move_player(self.world.id, new)
         peer.player = new
         self.broadcast_players()
 
@@ -202,10 +333,7 @@ class Hub:
             peer.error("chat_rate", "Wait a few seconds before sending another message.")
             return
         assert peer.player is not None
-        self.broadcast({
-            "type": "chat", "playerId": peer.player.id,
-            "nickname": peer.player.nickname, "text": clean,
-        })
+        self.broadcast_chat(peer.player, clean)
 
 
 async def read_socket(ws: WebSocket, hub: Hub, peer: Peer) -> int | None:
@@ -236,7 +364,17 @@ async def read_socket(ws: WebSocket, hub: Hub, peer: Peer) -> int | None:
         if not isinstance(data, dict):
             peer.error("invalid_message", "Send a JSON object.")
             continue
-        await hub.dispatch(peer, data)
+        if not await hub.validate_session(peer):
+            return 1008
+        cookie = ws.cookies.get(hub.identity.cookie_name) if hub.identity else None
+        await hub.dispatch(peer, data, cookie)
+
+
+async def watch_session(hub: Hub, peer: Peer) -> int:
+    while True:
+        await asyncio.sleep(ACCOUNT_POLL)
+        if not await hub.validate_session(peer):
+            return 1008
 
 
 async def write_socket(ws: WebSocket, peer: Peer) -> None:
@@ -257,23 +395,45 @@ def create_app(
         if item.strip()
     )
 
+    # Routers are registered once at construction, not on lifespan restart.
+    from .identity import IdentityService
+    from .companions import CompanionService
+
+    dsn = os.getenv("DATABASE_URL")
+    configured_store = store if store is not None else (PostgresStore(dsn) if dsn else None)
+    identity = None
+    companion = None
+
+    async def on_actor(actor: dict, action: dict) -> dict | None:
+        return await app.state.hub.companion_action(actor, action)
+
+    if isinstance(configured_store, PostgresStore):
+        cookie_secure = (os.getenv("COOKIE_SECURE") == "1"
+                         or any(origin.startswith("https://") for origin in origins))
+        identity = IdentityService(configured_store, origins, secure_cookie=cookie_secure)
+        companion = CompanionService(configured_store, identity, origins, on_actor, "Gemma Village")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         world = load_world(map_path or Path(os.getenv("WORLD_PATH", DEFAULT_WORLD_PATH)))
-        active_store = store
-        if active_store is None:
-            dsn = os.getenv("DATABASE_URL")
-            if not dsn:
-                raise RuntimeError("DATABASE_URL is required")
-            active_store = PostgresStore(dsn)
+        if configured_store is None:
+            raise RuntimeError("DATABASE_URL is required")
         try:
-            await active_store.initialize(world)
+            await configured_store.initialize(world)
+            if identity is not None:
+                await identity.initialize(world.id)
+                await companion.initialize()
+                companion.world_name = world.data["name"]
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
-        app.state.hub = Hub(world, active_store, clock)
+        app.state.hub = Hub(world, configured_store, clock, identity)
         yield
 
-    app = FastAPI(title="XLOP WORLD", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="XLOP WORLD", version="0.2.0", lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    if identity is not None:
+        app.include_router(identity.router)
+        app.include_router(companion.router)
 
     @app.get("/health")
     async def health():
@@ -298,10 +458,13 @@ def create_app(
             reader = asyncio.create_task(read_socket(ws, hub, peer))
             writer = asyncio.create_task(write_socket(ws, peer))
             overload = asyncio.create_task(peer.overload.wait())
-            tasks.update((reader, writer, overload))
+            watcher = asyncio.create_task(watch_session(hub, peer))
+            tasks.update((reader, writer, overload, watcher))
             finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if reader in finished:
                 code = reader.result()
+            elif watcher in finished:
+                code = watcher.result()
             elif overload in finished:
                 code = 1013
             else:

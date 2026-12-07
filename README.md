@@ -1,4 +1,4 @@
-# XLOP WORLD 0.1.0
+# XLOP WORLD 0.2.0
 
 **From hallucination to reality. / Z halucinace do reality.**
 
@@ -10,7 +10,7 @@ On 7 December 2026, a local Gemma 3 1B model running on a phone invented a multi
 
 **AI si vymýšlí. Hráči tvoří. Svět si pamatuje.**
 
-Vítej v **Gemma Village**, která má podle cedule **1 000 000 000 obyvatel**. Podle skutečného počtu NPC v první verzi tam bydlí jeden: starostka Gemma. Její dialog je v **0.1.0 skriptovaný**, žádný model se nespouští.
+Vítej v **Gemma Village**, která má podle cedule **1 000 000 000 obyvatel**. Podle skutečného počtu NPC v první verzi tam bydlí jeden: starostka Gemma. Její dialog zůstává skriptovaný. Hra funguje bez modelu; živý je jen společník, kterého si hráč výslovně připojí sám.
 
 ## Spuštění na vlastním počítači
 
@@ -36,17 +36,26 @@ docker compose up -d      # pokračuj se stejnou .env
 
 `docker compose down` nesmaže databázový svazek. `docker compose down -v` ho smaže, takže přijdeš o všechna lokální data. Neukládej `.env` do Gitu ani ji neposílej do chatu.
 
+## Profil a Moje AI
+
+Host může hrát jako dřív. Pod **Profil** si může založit účet s přezdívkou, avatarem a volitelným bio; jeho pozice se ukládá zvlášť. Automaticky nepřepisujeme hosty existujícím účtem, ani když mají stejnou přezdívku.
+
+Pod **Moje AI** nastav jednoho společníka, zapni sdílení omezeného kontextu, zruš pozastavení a vygeneruj jednorázový kód. Postava je ve hře označena **AI**. Připojení běží ven z hráčova zařízení, ne obráceně. Modelové adresy a klíče se do hry nezadávají. [Párování a místní bridge pro Ollamu a llama.cpp](bridge/README.md).
+
 ## Co funguje a co se ukládá
 
 - Společný pixelartový svět, hosté, pohyb, kolize a textový chat.
 - PostgreSQL uchovává metadata světa a hostovský profil s poslední uloženou polohou. K návratu po výpadku slouží token v daném panelu prohlížeče; nejde o trvalý účet pro více zařízení.
-- Chat, seznam přítomných a stav aktuálního spojení jsou dočasné. Mapa je pro tuto verzi neměnná a čte se z verzovaného souboru `shared/world.json`.
-- Kreslení avatarů, stavění, účty a živé AI postavy jsou další milníky, ne součást 0.1.0.
+- Profil, účetní poloha a nastavení společníka přežijí restart. Pozice společníka, chat, přítomnost a stav spojení jsou dočasné. Mapa je pro tuto verzi neměnná a čte se z verzovaného souboru `shared/world.json`.
+- Kreslení avatarů, stavění, živý starosta a federace jsou další milníky, ne součást 0.2.0.
 
 ## Vývoj a testy
 
 - [Architektura, pravidla a roadmapa](docs/ARCHITECTURE.md)
+- [Nezávislé světy, identity a návrh federace](docs/FEDERATION.md)
+- [Hrozby, migrace a návrat](docs/SECURITY-AND-MIGRATION.md)
 - [Jak zopakovat testy](docs/TESTING.md)
+- [Zadání 0.2.0 #3](https://github.com/JanMairinger/world-xlop-games-/issues/3)
 - [Původní zadání #1](https://github.com/JanMairinger/world-xlop-games-/issues/1)
 
 Úpravy posílej přes samostatnou větev a pull request. Nepřidávej hesla, tokeny ani obrázky bez doloženého původu. Mapu a základní pixelart tvoří vlastní data/kód v tomto repozitáři; framework a jeho závislosti mají vlastní licence. Licenci projektu zatím vlastník nepotvrdil.

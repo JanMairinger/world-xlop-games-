@@ -37,6 +37,10 @@ jobs:
         run: |
           python -m pip install -r backend/requirements-dev.txt
           python -m pytest -q backend
+      - name: Local AI bridge tests with mocked provider
+        run: |
+          python -m pip install -r bridge/requirements.txt
+          PYTHONPATH=bridge python -m unittest discover -s bridge/tests -v
       - name: TypeScript, unit tests and production build
         working-directory: client
         run: |
@@ -68,9 +72,16 @@ jobs:
           printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
           docker compose up --build --detach --wait
           curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:4173/health
+      - name: Start a second independent world
+        run: |
+          umask 077
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4181\n' "$(openssl rand -hex 24)" > .env.second
+          docker compose -p xlop-world-independent --env-file .env.second up --build --detach --wait
+          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:4181/health
       - name: Verify two sessions and restart with real PostgreSQL
         env:
           XLOP_E2E_URL: http://127.0.0.1:4173
+          XLOP_E2E_SECOND_URL: http://127.0.0.1:4181
           XLOP_E2E_RESTART: docker compose restart api
         run: python -m unittest discover -s e2e -v
       - name: Capture local stack logs on failure
@@ -86,4 +97,6 @@ jobs:
           if-no-files-found: ignore
       - name: Remove disposable CI containers and volume
         if: always()
-        run: docker compose down --volumes --remove-orphans
+        run: |
+          if [ -f .env.second ]; then docker compose -p xlop-world-independent --env-file .env.second down --volumes --remove-orphans; fi
+          docker compose down --volumes --remove-orphans

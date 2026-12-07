@@ -1,9 +1,9 @@
 import Phaser from 'phaser';
-import { paintSprite, paintWorld } from './art';
+import { paintSprite, paintWorld, spriteKinds, type SpriteKind } from './art';
 import type { Player, Point, World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
-type Actor = { actor: Phaser.GameObjects.Container; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
+type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
 export type Board = { setPlayers(players: Player[], selfId: string): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
@@ -25,14 +25,14 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       paintWorld(tiles.getContext(), world);
       tiles.refresh();
       this.add.image(0, 0, 'gemma-map').setOrigin(0);
-      for (const kind of ['you', 'guest', 'mayor', 'sign'] as const) {
+      for (const kind of spriteKinds) {
         const texture = this.textures.createCanvas(kind, 24, 24);
         if (!texture) throw new Error('Nevytvořila se textura postavy.');
         paintSprite(texture.getContext(), kind);
         texture.refresh();
       }
       this.marker(world.sign, 'sign', '1B?', '#ffd88f');
-      this.marker(world.mayor, 'mayor', 'Gemma', '#e3c9ff');
+      this.marker(world.mayor, 'mayor', 'Gemma · NPC', '#e3c9ff');
       this.cameras.main.setBackgroundColor('#141a2a').setRoundPixels(true);
       this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize, this);
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -95,21 +95,26 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       for (const player of players) {
         const mine = player.id === selfId;
         const pos = centerTile(player);
-        const label = [...player.nickname].slice(0, 15).join('') + ([...player.nickname].length > 15 ? '…' : '');
+        const prefix = player.kind === 'ai' ? 'AI · ' : player.kind === 'npc' ? 'NPC · ' : '';
+        const label = prefix + [...player.nickname].slice(0, 15).join('') + ([...player.nickname].length > 15 ? '…' : '');
+        const avatar = player.avatar === 'ember' || player.avatar === 'moss' || player.avatar === 'moon' ? player.avatar : undefined;
+        const texture: SpriteKind = player.kind === 'ai' ? ('ai-' + (avatar ?? 'moon')) as SpriteKind
+          : avatar ?? (mine ? 'you' : 'guest');
         let info = this.rendered.get(player.id);
         if (!info) {
-          const sprite = this.add.image(0, 0, mine ? 'you' : 'guest').setDisplaySize(size, size);
+          const sprite = this.add.image(0, 0, texture).setDisplaySize(size, size);
           const title = this.add.text(0, -size * .5, label, {
             fontFamily: 'monospace', fontSize: '9px', fontStyle: 'bold',
-            color: mine ? '#ffe4b2' : '#e8f7ff', backgroundColor: '#202338',
+            color: player.kind === 'ai' ? '#80e7d8' : mine ? '#ffe4b2' : '#e8f7ff', backgroundColor: '#202338',
             padding: { x: 3, y: 1 }
           }).setOrigin(.5, 1);
           const actor = this.add.container(pos.x, pos.y, [sprite, title]);
           actor.setDepth((mine ? 10000 : 10) + player.y);
-          info = { actor, label: title, gridX: player.x, gridY: player.y };
+          info = { actor, sprite, label: title, gridX: player.x, gridY: player.y };
           this.rendered.set(player.id, info);
         } else {
           info.label.setText(label);
+          if (info.sprite.texture.key !== texture) info.sprite.setTexture(texture);
           if (info.gridX !== player.x || info.gridY !== player.y) {
             this.tweens.killTweensOf(info.actor);
             this.tweens.add({ targets: info.actor, ...pos, duration: 96, ease: 'Linear' });
