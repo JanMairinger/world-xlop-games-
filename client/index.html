@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111522" />
+    <meta name="description" content="XLOP WORLD, živá fantazie lokální AI. Vstupte do podivuhodné Gemma Village." />
+    <title>XLOP WORLD · Gemma Village</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="identity">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <path fill="currentColor" d="M8 3h16v3h4v4h3v12h-3v4h-4v3H8v-3H4v-4H1V10h3V6h4zm2 6v3h3v3h-3v3H7v3h6v-3h3v-3h3v3h3v3h5v-3h-3v-3h-3v-3h3V9h-5v3h-6V9z"/>
+        </svg>
+        <div><h1>XLOP <span>WORLD</span></h1><p>Živá fantazie lokální AI</p></div>
+      </div>
+      <span class="version">ALFA 0.1.0</span>
+    </header>
+    <main>
+      <header class="intro">
+        <div>
+          <p class="eyebrow"><span aria-hidden="true">◆</span> ZÁZNAM SVĚTA / 001</p>
+          <h2>Gemma Village</h2>
+          <p>AI vymýšlí. Hráči tvoří. Svět si pamatuje.</p>
+        </div>
+        <div class="signal" data-testid="connection" data-state="offline" role="status">Nepřipojeno</div>
+      </header>
+      <div class="layout">
+        <section class="world panel" aria-label="Herní svět">
+          <header class="panel-top">
+            <span class="panel-tag"><span aria-hidden="true">⌖</span> MAPA / 01</span>
+            <span class="coords" id="coords">··· / ···</span>
+          </header>
+          <div class="game-canvas" id="game-canvas" data-testid="game-canvas" aria-label="Mapa Gemma Village" tabindex="0">
+            <div class="landing" id="landing">
+              <svg viewBox="0 0 112 72" aria-hidden="true" class="portal">
+                <path fill="#24223f" d="M30 10h52v10h12v10h10v32H8V30h10V20h12z"/>
+                <path fill="#555086" d="M32 14h48v10h10v10h9v23H13V34h9V24h10z"/>
+                <path fill="#796cd0" d="M34 22h44v8h8v9h8v18H18V39h8v-9h8z"/>
+                <path fill="#b9a2ff" d="M43 32h26v7h9v7h9v11H25V46h9v-7h9z"/>
+                <path fill="#f1d8ff" d="M47 42h18v6h6v9H41v-9h6z"/>
+                <path fill="#fbc979" d="M8 2h3v3h3v3h-3v3H8V8H5V5h3zm89 12h3v3h3v3h-3v3h-3v-3h-3v-3h3z"/>
+                <path fill="#9478e1" d="M8 62h96v5H8z"/>
+              </svg>
+              <p class="eyebrow">DNE 7. 12. 2026</p>
+              <h3>Tudy do halucinace.</h3>
+              <p>Místo, které malý model Gemma vymyslel omylem. A teď do něj můžeš vstoupit.</p>
+            </div>
+          </div>
+          <div class="game-toolbar">
+            <div class="local-interactions" id="local-interactions" hidden>
+              <button type="button" class="secondary" data-testid="interact-sign"><span aria-hidden="true">⚑</span> Cedule</button>
+              <button type="button" class="secondary" data-testid="interact-mayor"><span aria-hidden="true">✦</span> Gemma</button>
+            </div>
+            <span class="keyboard-hint" id="keyboard-hint" hidden><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> nebo šipky</span>
+          </div>
+          <div class="touch-pad" id="touch-pad" aria-label="Dotykové ovládání" hidden>
+            <button type="button" class="direction" data-testid="move-left" aria-label="Doleva">←</button>
+            <button type="button" class="direction" data-testid="move-up" aria-label="Nahoru">↑</button>
+            <button type="button" class="direction" data-testid="move-down" aria-label="Dolů">↓</button>
+            <button type="button" class="direction" data-testid="move-right" aria-label="Doprava">→</button>
+          </div>
+        </section>
+        <aside aria-label="Hráči a chat">
+          <section class="panel session">
+            <p class="eyebrow">01 / PŘÍSTUP</p>
+            <form id="join-form">
+              <h3>Zanech svůj otisk</h3>
+              <p>Hraj jako host. Přezdívku uvidí i ostatní.</p>
+              <label for="nickname">Přezdívka</label>
+              <div class="join-row">
+                <input id="nickname" data-testid="nickname" name="nickname" maxlength="24" autocomplete="off" spellcheck="false" placeholder="např. Pixel" required />
+                <button class="primary" data-testid="join" type="submit">Vstoupit <span aria-hidden="true">↗</span></button>
+              </div>
+            </form>
+            <div id="presence" hidden>
+              <div class="presence-head">
+                <h3>Vesničané <span id="player-count" aria-label="Počet online hráčů">0</span></h3>
+                <button class="text-btn" type="button" data-testid="leave">Odejít</button>
+              </div>
+              <ul id="player-list" data-testid="player-list" aria-label="Hráči online"></ul>
+            </div>
+            <p id="feedback" data-testid="feedback" class="feedback" role="alert" hidden></p>
+          </section>
+          <section class="panel chat" aria-labelledby="chat-title">
+            <div class="chat-head">
+              <p class="eyebrow">02 / SPOJENÍ</p>
+              <h3 id="chat-title">Vesnický chat</h3>
+            </div>
+            <div class="chat-scroll" id="chat-log" data-testid="chat-log" role="log" aria-live="polite">
+              <p class="chat-empty">Každá vesnice potřebuje první pozdrav.</p>
+            </div>
+            <form class="chat-form" id="chat-form">
+              <input data-testid="chat-input" id="chat-input" type="text" aria-label="Zpráva" placeholder="Napsat zprávu…" maxlength="200" required disabled />
+              <button data-testid="chat-send" class="primary" type="submit" disabled aria-label="Poslat zprávu">↑</button>
+            </form>
+          </section>
+        </aside>
+      </div>
+      <footer><span><b>XLOP</b> GAME STUDIO</span><span>Ze snu stroje do světa hráčů.</span></footer>
+    </main>
+    <dialog id="lore-dialog" aria-labelledby="lore-title">
+      <div class="lore-portrait" aria-hidden="true" id="lore-portrait">✦</div>
+      <p class="eyebrow" id="lore-type"></p>
+      <h3 id="lore-title"></h3>
+      <p id="lore-body"></p>
+      <form method="dialog"><button class="primary" type="submit">Rozumím</button></form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

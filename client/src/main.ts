@@ -1,0 +1,373 @@
+import './style.css';
+import { makeBoard, type Board } from './game';
+import { parsePacket, type Player, type Point, type World } from './protocol';
+
+const node = <T extends HTMLElement>(selector: string) => {
+  const match = document.querySelector<T>(selector);
+  if (!match) throw new Error('Chybí prvek: ' + selector);
+  return match;
+};
+const gameCanvas = node('#game-canvas');
+const landing = node('#landing');
+const coords = node('#coords');
+const connection = node('[data-testid=connection]');
+const joinForm = node<HTMLFormElement>('#join-form');
+const nickInput = node<HTMLInputElement>('#nickname');
+const joinButton = node<HTMLButtonElement>('[data-testid=join]');
+const feedback = node('#feedback');
+const presence = node('#presence');
+const playerCount = node('#player-count');
+const playerList = node('#player-list');
+const touchPad = node('#touch-pad');
+const keyboardHint = node('#keyboard-hint');
+const actions = node('#local-interactions');
+const chatForm = node<HTMLFormElement>('#chat-form');
+const chatInput = node<HTMLInputElement>('#chat-input');
+const chatSend = node<HTMLButtonElement>('[data-testid=chat-send]');
+const chatLog = node('#chat-log');
+const dialog = node<HTMLDialogElement>('#lore-dialog');
+
+const storageKey = 'xlop-world-guest-v1';
+type Guest = { nickname: string; token?: string };
+type Status = 'offline' | 'joining' | 'online' | 'reconnecting';
+type LocalDirection = 'left' | 'right' | 'up' | 'down';
+const steps: Record<LocalDirection, Point> = {
+  left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, up: { x: 0, y: -1 }, down: { x: 0, y: 1 },
+};
+const keys: Record<string, LocalDirection> = {
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+};
+let state: Status = 'offline', guest: Guest | undefined, socket: WebSocket | undefined;
+let reconnectTimer = 0, welcomeTimer = 0, retries = 0;
+let board: Board | undefined, map: World | undefined, self = '';
+let holdTimer = 0;
+let lastMove = -Infinity;
+const heldKeys = new Map<string, LocalDirection>();
+
+function setStatus(next: Status) {
+  state = next;
+  connection.dataset.state = next;
+  connection.textContent = {
+    online: 'Připojeno', offline: 'Nepřipojeno',
+    joining: 'Připojuji…', reconnecting: 'Obnovuji spojení…',
+  }[next];
+  const online = next === 'online';
+  const sessionShown = online || (next === 'reconnecting' && !!guest?.token);
+  joinForm.hidden = sessionShown;
+  presence.hidden = !sessionShown;
+  joinButton.disabled = next === 'joining' || next === 'reconnecting';
+  nickInput.disabled = joinButton.disabled;
+  chatInput.disabled = !online;
+  chatSend.disabled = !online;
+  actions.hidden = !online;
+  keyboardHint.hidden = !online;
+  touchPad.hidden = !online;
+  if (!online) stopMoving();
+}
+
+function notice(message = '') {
+  feedback.textContent = message;
+  feedback.hidden = !message;
+}
+
+function readGuest(): Guest | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as Guest | null;
+    return value && typeof value.nickname === 'string' &&
+      typeof value.token === 'string' && value.token ? value : undefined;
+  } catch { return undefined; }
+}
+
+function persistGuest() {
+  try {
+    if (guest?.token) sessionStorage.setItem(storageKey, JSON.stringify(guest));
+    else sessionStorage.removeItem(storageKey);
+  } catch { /* Still playable in a browser with storage disabled. */ }
+}
+
+function lore(what: 'sign' | 'mayor') {
+  if (!map || !dialog.isConnected || dialog.open || state !== 'online') return;
+  stopMoving();
+  const mayor = what === 'mayor';
+  node('#lore-portrait').textContent = mayor ? '✦' : '⚑';
+  node('#lore-type').textContent = mayor ? 'MÍSTNÍ POVĚST · PŘEDEM NAPSANÝ DIALOG' : 'ZÁZNAM VESNICE · NEOVĚŘENO';
+  node('#lore-title').textContent = mayor ? map.mayor.name : 'Cedule Gemma Village';
+  node('#lore-body').textContent = mayor ? map.mayor.dialogue : map.sign.text;
+  dialog.showModal();
+}
+node('[data-testid=interact-mayor]').addEventListener('click', () => lore('mayor'));
+node('[data-testid=interact-sign]').addEventListener('click', () => lore('sign'));
+
+function showPlayers(players: Player[]) {
+  const actual = players.filter(p => p && typeof p.id === 'string' &&
+    typeof p.nickname === 'string' && Number.isInteger(p.x) && Number.isInteger(p.y));
+  const me = actual.find(p => p.id === self);
+  gameCanvas.dataset.players = JSON.stringify(actual);
+  gameCanvas.dataset.selfId = self;
+  if (me) {
+    gameCanvas.dataset.x = String(me.x);
+    gameCanvas.dataset.y = String(me.y);
+    coords.textContent = 'X ' + String(me.x).padStart(2, '0') + ' / Y ' + String(me.y).padStart(2, '0');
+  } else {
+    delete gameCanvas.dataset.x;
+    delete gameCanvas.dataset.y;
+    coords.textContent = '··· / ···';
+  }
+  playerCount.textContent = String(actual.length);
+  playerList.replaceChildren(...actual.map(p => {
+    const entry = document.createElement('li');
+    entry.className = 'player';
+    entry.dataset.testid = 'player';
+    entry.dataset.playerId = p.id;
+    entry.dataset.self = String(p.id === self);
+    entry.dataset.x = String(p.x);
+    entry.dataset.y = String(p.y);
+    entry.textContent = p.nickname + (p.id === self ? ' · ty' : '');
+    return entry;
+  }));
+  board?.setPlayers(actual, self);
+}
+
+function showChat(nickname: string, text: string) {
+  chatLog.querySelector('.chat-empty')?.remove();
+  const closeToBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 34;
+  const line = document.createElement('p');
+  line.className = 'chat-entry';
+  const name = document.createElement('strong');
+  name.textContent = nickname + ': ';
+  line.append(name, document.createTextNode(text));
+  chatLog.append(line);
+  while (chatLog.childElementCount > 80) chatLog.firstElementChild?.remove();
+  if (closeToBottom) chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function send(payload: object): boolean {
+  if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192) return false;
+  socket.send(JSON.stringify(payload));
+  return true;
+}
+
+function releaseSocket() {
+  window.clearTimeout(welcomeTimer);
+  const old = socket;
+  socket = undefined;
+  if (old && old.readyState < WebSocket.CLOSING) old.close();
+}
+
+function cancelReconnect() {
+  window.clearTimeout(reconnectTimer);
+  reconnectTimer = 0;
+}
+
+function leaveSession(preserveName = true) {
+  if (preserveName && guest) nickInput.value = guest.nickname;
+  cancelReconnect();
+  releaseSocket();
+  guest = undefined;
+  self = '';
+  retries = 0;
+  persistGuest();
+  showPlayers([]);
+  board?.destroy();
+  board = undefined;
+  map = undefined;
+  landing.hidden = false;
+  if (dialog.open) dialog.close();
+  const empty = document.createElement('p');
+  empty.className = 'chat-empty';
+  empty.textContent = 'Každá vesnice potřebuje první pozdrav.';
+  chatLog.replaceChildren(empty);
+  chatInput.value = '';
+  setStatus('offline');
+}
+
+function retry() {
+  if (!guest?.token) {
+    leaveSession();
+    notice('Vesnice teď neodpovídá. Zkus vstoupit znovu.');
+    return;
+  }
+  cancelReconnect();
+  setStatus('reconnecting');
+  if (navigator.onLine) reconnectTimer = window.setTimeout(connect, Math.min(8000, 350 * 2 ** retries++));
+}
+
+function connect() {
+  cancelReconnect();
+  if (!guest || socket) return;
+  if (!navigator.onLine) { retry(); return; }
+  setStatus(guest.token ? 'reconnecting' : 'joining');
+  const ws = new URL('/ws', window.location.href);
+  ws.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const active = new WebSocket(ws);
+  socket = active;
+  welcomeTimer = window.setTimeout(() => {
+    if (socket !== active) return;
+    releaseSocket();
+    retry();
+  }, 6500);
+  active.addEventListener('open', () => {
+    if (socket !== active || !guest) return;
+    send({ type: 'join', nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
+  });
+  active.addEventListener('close', () => {
+    if (socket !== active) return;
+    window.clearTimeout(welcomeTimer);
+    socket = undefined;
+    retry();
+  });
+  active.addEventListener('message', event => {
+    if (socket !== active || !guest) return;
+    const packet = parsePacket(event.data);
+    if (!packet) return;
+    if (packet.type === 'welcome') {
+      window.clearTimeout(welcomeTimer);
+      retries = 0;
+      self = packet.selfId;
+      guest = { nickname: packet.players.find(p => p.id === self)?.nickname ?? guest.nickname, token: packet.resumeToken };
+      persistGuest();
+      const previousMap = map;
+      map = packet.world;
+      if (!board || !previousMap || previousMap.id !== map.id || previousMap.tiles.join() !== map.tiles.join()) {
+        board?.destroy();
+        board = makeBoard(gameCanvas, map, lore);
+      }
+      showPlayers(packet.players);
+      landing.hidden = true;
+      notice();
+      setStatus('online');
+      gameCanvas.focus({ preventScroll: true });
+    } else if (packet.type === 'players') {
+      if (state === 'online') showPlayers(packet.players);
+    } else if (packet.type === 'chat') {
+      if (state === 'online') showChat(packet.nickname, packet.text);
+    } else if (packet.type === 'error') {
+      if (packet.code === 'session_active' && state === 'reconnecting') {
+        releaseSocket();
+        notice('Předchozí spojení ještě končí. Zkouším to znovu.');
+        retry();
+        return;
+      }
+      if (packet.code === 'invalid_resume') {
+        leaveSession();
+        notice('Tuto relaci už nejde obnovit. Vstup jako nový host.');
+        return;
+      }
+      if (state === 'joining') {
+        leaveSession();
+        notice(packet.code.includes('nick') ? 'Použij přezdívku o délce 2 až 24 znaků.' :
+          'Vstup se nezdařil. Zkontroluj přezdívku a zkus to znovu.');
+        return;
+      }
+      if (packet.code === 'blocked' || packet.code === 'move_rate') return;
+      notice({
+        chat_rate: 'Zpráv posíláš moc rychle. Chvilku počkej.',
+        invalid_chat: 'Zpráva není platná nebo je příliš dlouhá.',
+        invalid_move: 'Touto cestou se nedá jít.',
+      }[packet.code] ?? 'Vesnice tento požadavek nepřijala.');
+    }
+  });
+}
+
+window.addEventListener('offline', () => {
+  if (!guest) return;
+  releaseSocket();
+  retry();
+});
+window.addEventListener('online', () => {
+  if (state === 'reconnecting' && !socket) connect();
+});
+
+joinForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (state !== 'offline') return;
+  const nickname = nickInput.value.trim().normalize('NFC');
+  if ([...nickname].length < 2 || [...nickname].length > 24 ||
+    !/^[\p{L}\p{M}\p{N} _-]+$/u.test(nickname) || !/[\p{L}\p{N}]/u.test(nickname)) {
+    notice('Přezdívka potřebuje 2 až 24 znaků. Povolená jsou písmena, číslice, mezera, spojovník a podtržítko.');
+    nickInput.focus();
+    return;
+  }
+  notice();
+  guest = { nickname };
+  connect();
+});
+node('[data-testid=leave]').addEventListener('click', () => {
+  leaveSession();
+  notice();
+  nickInput.focus({ preventScroll: true });
+});
+chatForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (state !== 'online') return;
+  const text = chatInput.value.trim();
+  if (!text || [...text].length > 200) return;
+  if (send({ type: 'chat', text })) {
+    chatInput.value = '';
+    notice();
+  }
+});
+
+const repeatMs = 180;
+function step(direction: LocalDirection, pulse = false) {
+  if (state !== 'online' || dialog.open) return;
+  // Do not accelerate by alternating devices or holding several keys.
+  const now = performance.now();
+  if (now - lastMove < (pulse ? 150 : 135)) return;
+  const position = steps[direction];
+  if (send({ type: 'move', dx: position.x, dy: position.y })) lastMove = now;
+}
+function makeHold(direction: LocalDirection) {
+  window.clearInterval(holdTimer);
+  step(direction);
+  holdTimer = window.setInterval(() => step(direction, true), repeatMs);
+}
+function stopHold() {
+  window.clearInterval(holdTimer);
+  holdTimer = 0;
+}
+function stopMoving() {
+  stopHold();
+  heldKeys.clear();
+}
+window.addEventListener('blur', stopMoving);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopMoving(); });
+window.addEventListener('keydown', event => {
+  const direction = keys[event.code];
+  const target = event.target as HTMLElement | null;
+  if (!direction || state !== 'online' || dialog.open || event.altKey || event.ctrlKey ||
+    event.metaKey || target?.matches('input, textarea, select, [contenteditable=true]')) return;
+  event.preventDefault();
+  if (event.repeat || heldKeys.has(event.code)) return;
+  heldKeys.set(event.code, direction);
+  makeHold(direction);
+});
+window.addEventListener('keyup', event => {
+  if (!heldKeys.has(event.code)) return;
+  const last = [...heldKeys.keys()].at(-1);
+  heldKeys.delete(event.code);
+  if (last !== event.code) return;
+  const direction = [...heldKeys.values()].at(-1);
+  if (direction) makeHold(direction); else stopHold();
+});
+for (const direction of Object.keys(steps) as LocalDirection[]) {
+  const button = node<HTMLButtonElement>('[data-testid=move-' + direction + ']');
+  button.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    button.setPointerCapture(event.pointerId);
+    makeHold(direction);
+  });
+  button.addEventListener('pointerup', stopHold);
+  button.addEventListener('pointercancel', stopHold);
+  button.addEventListener('lostpointercapture', stopHold);
+  button.addEventListener('click', event => {
+    // Assistive technology or keyboard activation does not emit pointerdown.
+    if (event.detail === 0) step(direction);
+  });
+}
+guest = readGuest();
+if (guest) {
+  nickInput.value = guest.nickname;
+  connect();
+}

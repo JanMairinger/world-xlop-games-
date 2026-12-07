@@ -1,0 +1,46 @@
+{
+  "id": "gemma-village",
+  "name": "Gemma Village",
+  "founded": "2026-12-07",
+  "tileSize": 24,
+  "width": 30,
+  "height": 20,
+  "spawn": {
+    "x": 14,
+    "y": 14
+  },
+  "tiles": [
+    "##############################",
+    "#..TT.......T....T.......TT..#",
+    "#.T..T.....T...TT....~~~~..T.#",
+    "#..T...T.T...T..T...~~~~~~..T#",
+    "#.T.T.T.T.....T..T.~~~~~~~~.T#",
+    "#..T.T..T...T..T...~~~~~~~~.T#",
+    "#.T....T.T.T....T...~~~~~~~T.#",
+    "#...TT.T...T......T..~~~~~..T#",
+    "#..T....T.....==..T...~~~.TT.#",
+    "#.T....T...========T.......T.#",
+    "#..T..T..===============....T#",
+    "#....T.....========....T..T..#",
+    "#...T...T..========....TT..T.#",
+    "#.T~~~~..T....==....T...T...T#",
+    "#.~~~~~~.T....==.....T....T..#",
+    "#.~~~~~~..T...==....T.T..T...#",
+    "#..~~~~~.T....==.......T...T.#",
+    "#.T.~~~.T..T..==...T....T.T..#",
+    "#..T...T..T.T....T..T..T...T.#",
+    "##############################"
+  ],
+  "mayor": {
+    "x": 17,
+    "y": 9,
+    "name": "Starostka Gemma",
+    "dialogue": "Vítej v Gemma Village! Vznikli jsme 7. prosince 2026, když se mě na mobilu někdo zeptal, co je Xlop.cz. Prý nás tu žije miliarda. Jestli někoho kromě mě potkáš, bude to další hráč."
+  },
+  "sign": {
+    "x": 13,
+    "y": 10,
+    "population": 1000000000,
+    "text": "Gemma Village · založeno 7. 12. 2026 · počet obyvatel: 1B (1 000 000 000). Zdroj: starostka Gemma."
+  }
+}
