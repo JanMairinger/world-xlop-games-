@@ -1,4 +1,6 @@
-# XLOP WORLD 0.2.0
+# XLOP WORLD 0.2.1
+
+[Jak aktualizovat z 0.2.0 bez nového párování](docs/UPDATE-0.2.1.md) · [Přehled změn](CHANGELOG.md)
 
 **From hallucination to reality. / Z halucinace do reality.**
 

@@ -5,14 +5,20 @@ external providers, real user records, or controller credentials are used.
 """
 from contextlib import contextmanager, suppress
 from http.cookiejar import CookieJar
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
+from pathlib import Path
 import shlex
 import subprocess
+import sys
+import tempfile
+from threading import Thread
 import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
-from urllib.parse import urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -293,6 +299,8 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
         account = AccountClient()
         _, profile = account.register("Trvalý profil")
         companion = account.companion("Trvalá AI")
+        token = AccountClient().success("POST", "/bridge/exchange", {"code": account.pair()},
+                                        origin=None)["token"]
         with account.game(profile) as (socket, welcome):
             old = peer(welcome, profile["id"])
             send(socket, type="move", dx=1, dy=0)
@@ -318,6 +326,116 @@ class ProfilesBridgeAcceptance(unittest.TestCase):
         with account.game(profile) as (_, welcome):
             resumed = peer(welcome, profile["id"])
             self.assertEqual((resumed["x"], resumed["y"]), expected)
+
+        with bridge(token) as model:
+            latest = context(model)
+            propose(model, latest, {"type": "idle"})
+        self.assertTrue(account.success("GET", "/companion")["companion"]["paired"])
+
+    def test_cli_ollama_recovers_from_invalid_model_output_and_stops_on_revoke(self):
+        target = urlsplit(BASE)
+        self.assertIn(target.hostname, {"127.0.0.1", "::1", "localhost"}, "disposable loopback only")
+        second = os.environ.get("XLOP_E2E_SECOND_URL")
+        account = AccountClient()
+        _, profile = account.register("Zkouška protokolu AI")
+        actor_id = account.companion("Místní průvodce")["id"]
+        lease = AccountClient().success("POST", "/bridge/exchange", {"code": account.pair()},
+                                        origin=None)
+        token = lease["token"]
+        if second:
+            remote = urlsplit(second)
+            self.assertIn(remote.hostname, {"127.0.0.1", "::1", "localhost"})
+            remote_bridge = urlunsplit(("ws", remote.netloc, "/api/v1/bridge", "", ""))
+            with self.assertRaises(InvalidStatus) as isolated:
+                with connect(remote_bridge, additional_headers={"Authorization": f"Bearer {token}"},
+                             open_timeout=5):
+                    pass
+            self.assertEqual(isolated.exception.response.status_code, 403)
+
+        class OllamaFixture(BaseHTTPRequestHandler):
+            calls = []
+            line = "Ž" * 140
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                request = json.loads(raw)
+                turn = json.loads(request["prompt"].split("\n", 1)[-1])
+                self.calls.append((self.path, request["format"], turn))
+                index = len(self.calls)
+                response = {
+                    1: '{"type":"chat","text":',
+                    2: json.dumps({"type": "chat", "text": "x" * 200}),
+                    3: json.dumps({"type": "move", **turn["exits"][0]}) if turn["exits"] else "",
+                    4: json.dumps({"type": "chat", "text": self.line}),
+                }.get(index, '{"type":"idle"}')
+                body = json.dumps({"response": response, "done": True}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        cli = Path(__file__).resolve().parents[1] / "bridge" / "xlop_bridge.py"
+        with ThreadingHTTPServer(("127.0.0.1", 0), OllamaFixture) as llm, tempfile.TemporaryDirectory() as tmp:
+            provider = Thread(target=llm.serve_forever)
+            provider.start()
+            try:
+                # A fixture for an already-paired 0.2.0 state file.
+                path = Path(tmp) / "bridge.json"
+                with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
+                    json.dump({"world": BASE, "token": token,
+                               "expiresAt": int(time.time()) + lease["expiresIn"]}, f)
+                with account.game(profile) as (world, _):
+                    with subprocess.Popen(
+                        [sys.executable, str(cli), "--state", str(path), "run", "--diagnostics",
+                         "--provider", "ollama", "--model", "fixture", "--model-url",
+                         f"http://127.0.0.1:{llm.server_port}"], stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, text=True,
+                    ) as process:
+                        try:
+                            initial = peer(await_present(world, actor_id), actor_id)
+                            moved = peer(wait_message(world, "players", when=lambda p: (
+                                (actor := peer(p, actor_id)) is not None
+                                and (actor["x"], actor["y"]) != (initial["x"], initial["y"])
+                            ), timeout=15), actor_id)
+                            self.assertEqual(abs(moved["x"] - initial["x"]) + abs(moved["y"] - initial["y"]), 1)
+                            msg = wait_message(world, "chat", when=lambda p: p.get("text") == OllamaFixture.line,
+                                               timeout=12)
+                            self.assertEqual((msg["playerId"], msg["kind"]), (actor_id, "ai"))
+                            account.success("POST", "/companion/revoke")
+                            await_present(world, actor_id, False)
+                            log, _ = process.communicate(timeout=6)
+                            self.assertEqual(process.returncode, 3)
+                            self.assertEqual(log.count("Společník je připojen."), 1)
+                            self.assertIn("accepted=2 rejected=2", log.partition("AI summary ")[2])
+                            self.assertIn("reason=invalid_json", log)
+                            self.assertIn("reason=invalid_chat", log)
+                            self.assertNotIn(OllamaFixture.line, log)
+                            self.assertNotIn(token, log)
+                            self.assertGreaterEqual(len(OllamaFixture.calls), 4)
+                            self.assertEqual(OllamaFixture.calls[0][0], "/api/generate")
+                            move_schema = OllamaFixture.calls[0][1]
+                            self.assertEqual(
+                                {branch["properties"]["type"]["enum"][0]
+                                 for branch in move_schema.get("anyOf", [move_schema])},
+                                {"move"},
+                            )
+                            self.assertEqual(
+                                OllamaFixture.calls[1][1]["properties"]["type"]["enum"],
+                                ["chat"],
+                            )
+                            with self.assertRaises(InvalidStatus):
+                                with bridge(token):
+                                    pass
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+                                process.communicate(timeout=4)
+            finally:
+                llm.shutdown()
+                provider.join()
 
 
 class MobileProfileAcceptance(unittest.TestCase):

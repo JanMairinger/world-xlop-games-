@@ -50,3 +50,26 @@ checkoutu, nezávislé kontejnery obou světů a ukládá snímky. Snímky neobs
 
 Ollama a kompatibilní llama.cpp jsou implementované adaptéry. Akceptace používá mock;
 výstup skutečného modelu ani chování fyzického Termuxu tím nejsou ověřené.
+
+## Regrese 0.2.1: Bridge a živá Gemma
+
+CI používá PostgreSQL 17 a dva nezávislé Compose projekty. Test skutečného
+CLI Bridge proti náhradě Ollamy ověřuje, že rozbitý JSON i 200znakový výstup
+přejdou v čekání; přes stejný WebSocket pak AI udělá krok a řekne platnou
+větu. Jiný svět původní párovací token nepřijme. Skutečné odvolání stávající
+token zneplatní a Bridge končí bez opakovaného spojení.
+
+Volitelná kontrola na **odděleném testovacím** světě s reálnou Ollamou
+(musí být stažený model `gemma3:1b`). Nezapínej na instalaci s reálnými daty:
+test zakládá zkušební účet a společníka, kterému na konci odvolá přístup.
+
+```sh
+python -m pip install -r e2e/requirements.txt
+XLOP_E2E_URL=http://127.0.0.1:4173 \
+XLOP_E2E_OLLAMA_URL=http://127.0.0.1:11434 \
+  python -m unittest discover -s e2e -p test_ollama_live.py -v
+```
+
+Test počítá jen pohyb a repliku, které server opravdu zobrazil svědkovi
+ve hře. Nelze jej nahradit pouhým `200 OK` od modelu ani logem o přijmutí
+návrhu v Bridge. Nevyžaduje cloud, GPU ani Termux.

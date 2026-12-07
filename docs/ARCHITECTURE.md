@@ -26,6 +26,7 @@ Pro 0.3.0 připojit asynchronní adaptér přes omezenou frontu: model dostane j
 
 - **0.1.0:** Gemma Village, základní avatar, hosté, pohyb, chat, jeden skriptovaný rozhovor.
 - **0.2.0:** účty a hráčův lokální společník, první bezpečný protokol, [nezávislé světy](FEDERATION.md).
+- **0.2.1:** stejné světy a protokol v1; [opravený lokální Bridge a chybové stavy](UPDATE-0.2.1.md).
 - **0.3.0:** Hallucination Engine, lokální starosta a správce světa, hráčem potvrzená fikce.
 - **0.4.0:** kreslení, zdroje, výroba a stavění.
 - **0.5.0:** první opt-in federace dvou světů. **0.6.0:** přenosná identita a bezpečné cestování se souhlasem cíle.

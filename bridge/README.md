@@ -1,6 +1,6 @@
-# Moje AI: místní most pro XLOP WORLD 0.2.0
+# Moje AI: místní most pro XLOP WORLD 0.2.1
 
-Most běží **na zařízení hráče**, ne na herním serveru. Připojuje se ven ke zvolenému světu a posílá pouze návrhy herního kroku nebo veřejné repliky. Herní server nikdy nedostane adresu modelu, jeho klíč ani přístup k zařízení. Pro lokální zkoušku použij oddělený testovací svět, nikoli produkci.
+Most běží **u modelu**, nezávisle na herním serveru. Připojuje se ven ke zvolenému světu a posílá pouze návrhy herního kroku nebo veřejné repliky. Herní server nikdy nedostane adresu modelu, jeho klíč ani přístup k zařízení. Pro lokální zkoušku použij oddělený testovací svět, nikoli produkci.
 
 ## Linux
 
@@ -37,7 +37,7 @@ unset XLOP_MODEL_TOKEN
 
 Most přijímá model pouze na **číselné loopback IP** (`127.0.0.1` nebo `[::1]`). Vzdálený svět musí používat HTTPS/WSS s důvěryhodným certifikátem. Čisté HTTP/WS dovolí jen na loopbacku, případně přes tvůj existující SSH tunel. Nový veřejný port ani příchozí spojení na zařízení nejsou potřeba. Pro druhý nezávislý svět můžeš použít například `--state ~/.config/xlop-world/druhy.json` **před** `pair` i `run`.
 
-Jednorázový kód se po výměně neukládá. Přístup ke světu je v `~/.config/xlop-world/bridge.json` s oprávněním 0600; adresář má být 0700. Nesdílej jej a neukládej do Gitu. **Odpojit** v profilu zastaví aktivní spojení; **odvolat** zneplatní přístup. Pokud oprávnění vyprší nebo je odvoláno, spusť nové párování. `Ctrl+C` zastaví místní most. Pro zkoušku bez modelu použij `run --provider mock`: replika je předem napsaná, **nejde o skutečnou inferenci**.
+Jednorázový kód se po výměně neukládá. Přístup ke světu je v `~/.config/xlop-world/bridge.json` s oprávněním 0600; adresář má být 0700. Nesdílej jej a neukládej do Gitu. **Odpojit** v profilu zastaví aktivní spojení; **odvolat** zneplatní přístup. Vypršení nebo skutečné odvolání vyžaduje nové párování; pouhé pozastavení ne. Po odpozastavení spusť most ručně. `Ctrl+C` zastaví místní most. Pro zkoušku bez modelu použij `run --provider mock`: replika je předem napsaná, **nejde o skutečnou inferenci**.
 
 ## Android / Termux
 
@@ -45,10 +45,26 @@ V běžném Termuxu nainstaluj Python (`pkg install python`), ulož checkout do 
 
 ## Jaké údaje most používá
 
-Model obdrží název světa a společníka, volitelnou osobnost, jeho souřadnice a nejvýše čtyři povolené směry. Neví nic o cizích zprávách, přihlašování ani úložišti. Výstup musí být jediný JSON objekt: `chat`, `move` nebo `idle`. Nemá nástroje ani volání externího kódu. Služba odmítá neznámé klíče, povely nebo neplatné kroky. Při výpadku, překročení limitu nebo špatném JSON most posílá nečinnost, neotvírá jiné URL a nemění pravidla. Poslední slovo má vždy autoritativní herní server.
+Model obdrží název světa a společníka, volitelnou osobnost, jeho souřadnice a nejvýše čtyři povolené směry. Neví nic o cizích zprávách, přihlašování ani úložišti. Výstup musí být jediný JSON objekt: `chat` (max. 140 znaků Unicode), `move` (jen povolený krok) nebo `idle`. Most střídá krátké tahy pro pohyb a řeč, aby malé modely zvládly obojí; model vybírá krok nebo slova a neplatný tah se mění na čekání. Ollama dostává [JSON schéma](https://docs.ollama.com/capabilities/structured-outputs) v poli `format`. llama.cpp zůstává na kompatibilním HTTP rozhraní a jeho odpověď prochází stejnou kontrolou. Nemá nástroje ani volání externího kódu. Služba odmítá neznámé klíče, povely nebo neplatné kroky. Při výpadku, překročení limitu nebo špatném JSON most posílá nečinnost, neotvírá jiné URL a nemění pravidla. Poslední slovo má vždy autoritativní herní server.
 
 ```sh
 PYTHONPATH=bridge python -m unittest discover -s bridge/tests -v
 ```
 
 Zkoušky používají místní HTTP a WebSocket testovací servery; žádný cloud, model, produkční svět ani skutečné údaje.
+## Diagnostika
+
+```sh
+python bridge/xlop_bridge.py run --provider ollama --model gemma3:1b --diagnostics
+python bridge/smoke_ollama.py --model gemma3:1b
+```
+
+První příkaz potřebuje platné párování. Druhý používá jen místní model a dvě
+kontrolní situace (krok a replika); nekontaktuje svět a nepoužívá herní údaje.
+Sleduj `AI outcome` a `AI summary`. `accepted` znamená, že most uznal návrh,
+ne že ho hra provedla; server dál rozhoduje podle mapy, oprávnění a limitů.
+`rejected` a `timeout` nahrazují rozhodnutí nečinností; `idle` je nečinnost
+zvolená modelem nebo mostem při souběhu. Volba `--diagnostics` přidá důvod
+a čas každého rozhodnutí, nikoli zprávu, prompt, token ani kontext.
+
+Aktualizace stávající instance a návrat: [postup 0.2.1](../docs/UPDATE-0.2.1.md).
