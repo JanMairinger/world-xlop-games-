@@ -57,5 +57,7 @@ docker compose -p xlop-world-independent --env-file .env.second up --build -d --
 ```
 
 Běží na `127.0.0.1:4181`, má jiné jméno projektu, vlastní síť a vlastní datový svazek.
-Lokální test ve Workflows ověřuje různé identifikátory světů i při stejné mapě a nemožnost
-použít přihlašovací relaci jedné instance ve druhé. Světy si neposílají žádné zprávy.
+Lokální test ověřuje i dvě relace v jednom prohlížeči a odmítnutí cizího tokenu. Každý
+svět má vlastní název cookie, nicméně port není hranice soukromí: pro vzájemně
+nedůvěryhodné instance používej odlišné hostnames, ne jen různé porty. Pro lokální
+test můžeš první otevřít jako localhost a druhou jako 127.0.0.1. Světy si neposílají žádné zprávy.

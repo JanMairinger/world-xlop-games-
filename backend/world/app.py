@@ -171,7 +171,7 @@ class Hub:
                 # Prefer a distinct nearby tile so the owner and companion stay
                 # visibly separate when the companion first appears.
                 nearby = ((near_x + dx, near_y + dy)
-                          for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+                          for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)))
                 tile = next((p for p in nearby if p not in occupied and self.world.passable(*p)), None)
                 if tile is None:
                     tile = next(((x, y) for y in range(self.world.height)

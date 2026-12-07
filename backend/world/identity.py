@@ -195,6 +195,10 @@ class IdentityService:
                 """, (map_id,))).fetchone()
         assert row is not None
         self.world_id = str(row[0])
+        # Cookies are scoped by hostname, not port. Distinct test worlds on
+        # one host must not replace each other's login cookie.
+        prefix = "__Host-" if self.secure_cookie else ""
+        self.cookie_name = f"{prefix}xlop_session_{uuid.UUID(self.world_id).hex}"
 
     def check_origin(self, request: Request, *, write: bool = False) -> None:
         origins = request.headers.getlist("origin")
