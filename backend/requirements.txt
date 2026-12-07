@@ -1,0 +1,5 @@
+anyio==4.14.2
+fastapi==0.141.1
+psycopg[binary]==3.3.9
+uvicorn==0.52.1
+websockets==16.0

@@ -1,0 +1,8 @@
+**
+!backend
+!backend/**
+!shared
+!shared/world.json
+backend/.venv
+backend/**/__pycache__
+backend/.pytest_cache
