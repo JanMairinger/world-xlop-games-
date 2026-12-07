@@ -26,6 +26,7 @@ CHAT_LIMIT = 140  # Wire v1: parity with xlop_bridge is tested in CI.
 CLOSE_PROTOCOL = 4400
 CLOSE_LEASE = 4403
 CLOSE_RETRY = 1013
+BRIDGE_V2 = "xlop.bridge.v2"
 MAX_ACTIONS = 12
 ACTION_WINDOW = 60.0
 AVATARS = frozenset({"ember", "moss", "moon"})
@@ -86,10 +87,14 @@ def validate_settings(data, first=False):
     return cleaned
 
 
-def validate_proposal(data, request_id):
+def _check_envelope(data, request_id):
     if (not isinstance(data, dict) or set(data) != {"type", "requestId", "action"}
         or data["type"] != "proposal" or data["requestId"] != request_id):
         raise ValueError("Unknown proposal or request")
+
+
+def validate_proposal(data, request_id):
+    _check_envelope(data, request_id)
     a = data["action"]
     if not isinstance(a, dict):
         raise ValueError("Invalid action")
@@ -102,6 +107,33 @@ def validate_proposal(data, request_id):
         if type(dx) is int and type(dy) is int and abs(dx) + abs(dy) == 1:
             return {"type": "move", "dx": dx, "dy": dy}
     raise ValueError("Action not allowed")
+
+
+def _optional_context_text(value, limit, fallback):
+    # Old companion strings weren't screened for URLs/contacts. Do not copy
+    # such strings into a negotiated conversation or creative turn.
+    from .imagination import safe_content
+    try:
+        return safe_content(value, limit)
+    except ValueError:
+        return fallback
+
+
+def _validate_v2_proposal(data, request_id, mode, context):
+    a = data["action"]  # callers check the frame envelope before this
+    if mode != "lore":
+        action = validate_proposal(data, request_id)
+        if mode == "dialogue" and action["type"] not in {"idle", "chat"}:
+            raise ValueError("Not a dialogue action")
+        return action
+    if a == {"type": "idle"}:
+        return a
+    if (not isinstance(a, dict) or set(a) != {"type", "title", "category", "text"}
+            or a["type"] != "lore" or a["category"] != context["category"]):
+        raise ValueError("Not the requested lore proposal")
+    from .imagination import safe_content
+    return {"type": "lore", "category": a["category"],
+            "title": safe_content(a["title"], 60), "text": safe_content(a["text"], 360)}
 
 
 def _safe_context(values):
@@ -122,13 +154,15 @@ def _safe_context(values):
 @dataclass
 class Active:
     actor: dict
+    enhanced: bool = False
     stop: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class CompanionService:
-    def __init__(self, store, identity, origins, on_actor, world_name):
+    def __init__(self, store, identity, origins, on_actor, world_name, imagination=None):
         self.store, self.identity, self.origins = store, identity, origins
         self.on_actor, self.world_name = on_actor, world_name
+        self.imagination = imagination
         # The authoritative server is a single worker. This lock serializes
         # policy, token changes and actor execution across all entry points.
         self.lock = asyncio.Lock()
@@ -222,6 +256,8 @@ class CompanionService:
         current = self.active.pop(key, None)
         if current:
             current.stop.set()
+            if current.enhanced:
+                await self.imagination.disconnected(current.actor)
             await self.on_actor(current.actor, {"type": "disconnect"})
 
     @staticmethod
@@ -404,6 +440,8 @@ class CompanionService:
         token_hash = _digest(raw)
         current, key = None, None
         accepted = False
+        enhanced = self.imagination is not None and BRIDGE_V2 in ws.scope.get("subprotocols", ())
+        job = None
         close_code = CLOSE_LEASE
         try:
             async with self.lock:
@@ -423,10 +461,12 @@ class CompanionService:
                 if context is None:
                     await self._unavailable(ws, 503, "World temporarily unavailable")
                     return
-                current = Active(actor)
+                current = Active(actor, enhanced=enhanced)
                 self.active[key] = current
-                await ws.accept()
+                await ws.accept(subprotocol=BRIDGE_V2 if enhanced else None)
                 accepted = True
+                if enhanced:
+                    await self.imagination.connected(actor)
             while not current.stop.is_set():
                 async with self.lock:
                     row = await self._leased(token_hash)
@@ -444,18 +484,47 @@ class CompanionService:
                         "personality": current.actor["personality"],
                         **_safe_context(values),
                     }
+                mode = "scene"
+                if enhanced:
+                    context.update({
+                        "world": _optional_context_text(context["world"], 80, "XLOP WORLD"),
+                        "name": _optional_context_text(context["name"], 24, "Společník"),
+                        "personality": _optional_context_text(context["personality"], 160, ""),
+                    })
+                    job = await self.imagination.next_job(current.actor)
+                    if job is not None:
+                        mode = job.mode
+                        context.update(job.context)
                 request_id = secrets.token_urlsafe(12)
-                await asyncio.wait_for(ws.send_json({
-                    "type": "context", "version": 1, "requestId": request_id, "context": context,
-                }), 3)
+                packet = {"type": "context", "version": 2 if enhanced else 1,
+                          "requestId": request_id, "context": context}
+                if enhanced:
+                    packet["mode"] = mode
+
+                async def send_context():
+                    await asyncio.wait_for(ws.send_json(packet), 3)
+
+                if job is None:
+                    await send_context()
+                elif not await self.imagination.send_job(current.actor, job, send_context):
+                    await self.imagination.drop_job(current.actor, job)
+                    job = None
+                    continue
                 try:
                     frame = await self._frame(ws, current)
                     if frame is None:
                         break
-                    proposal = validate_proposal(frame, request_id)
+                    _check_envelope(frame, request_id)
+                    proposal = (None if enhanced else validate_proposal(frame, request_id))
                 except (ValueError, RecursionError):
                     close_code = CLOSE_PROTOCOL
                     break
+                status = "idle"
+                if enhanced:
+                    try:
+                        proposal = _validate_v2_proposal(frame, request_id, mode, context)
+                    except (ValueError, RecursionError):
+                        status = "rejected"
                 async with self.lock:
                     # Re-read expiry and consent just before applying the action,
                     # within the same lock as all pause/revocation operations.
@@ -464,10 +533,25 @@ class CompanionService:
                         break
                     now = time.monotonic()
                     self._prune(self.action_windows, ACTION_WINDOW, now)
-                    if proposal["type"] != "idle" and self._spend(
-                        self.action_windows.setdefault(key, deque()), MAX_ACTIONS, ACTION_WINDOW, now
-                    ):
-                        await self.on_actor(self._actor(row), proposal)
+                    if proposal is not None and proposal["type"] != "idle":
+                        allowed = self._spend(self.action_windows.setdefault(key, deque()), MAX_ACTIONS,
+                                              ACTION_WINDOW, now)
+                        status = "rejected"
+                        if allowed:
+                            if job is None:
+                                result = await self.on_actor(self._actor(row), proposal)
+                                if result and result.get("accepted"):
+                                    status = "applied"
+                            else:
+                                status = await self.imagination.finish_job(current.actor, job, proposal)
+                                job = None
+                    if job is not None:
+                        await self.imagination.drop_job(current.actor, job)
+                        job = None
+                if enhanced:
+                    await asyncio.wait_for(ws.send_json({
+                        "type": "result", "requestId": request_id, "status": status,
+                    }), 3)
                 with suppress(TimeoutError):
                     await asyncio.wait_for(current.stop.wait(), CONTEXT_INTERVAL)
         except TimeoutError:
@@ -482,6 +566,8 @@ class CompanionService:
         finally:
             with CancelScope(shield=True):
                 if current is not None:
+                    if job is not None:
+                        await self.imagination.drop_job(current.actor, job)
                     async with self.lock:
                         if self.active.get(key) is current:
                             await self._stop(key)

@@ -398,11 +398,13 @@ def create_app(
     # Routers are registered once at construction, not on lifespan restart.
     from .identity import IdentityService
     from .companions import CompanionService
+    from .imagination import Imagination
 
     dsn = os.getenv("DATABASE_URL")
     configured_store = store if store is not None else (PostgresStore(dsn) if dsn else None)
     identity = None
     companion = None
+    imagination = None
 
     async def on_actor(actor: dict, action: dict) -> dict | None:
         return await app.state.hub.companion_action(actor, action)
@@ -411,7 +413,9 @@ def create_app(
         cookie_secure = (os.getenv("COOKIE_SECURE") == "1"
                          or any(origin.startswith("https://") for origin in origins))
         identity = IdentityService(configured_store, origins, secure_cookie=cookie_secure)
-        companion = CompanionService(configured_store, identity, origins, on_actor, "Gemma Village")
+        imagination = Imagination(configured_store, identity)
+        companion = CompanionService(configured_store, identity, origins, on_actor, "Gemma Village",
+                                     imagination=imagination)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -423,17 +427,19 @@ def create_app(
             if identity is not None:
                 await identity.initialize(world.id)
                 await companion.initialize()
+                await imagination.initialize()
                 companion.world_name = world.data["name"]
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
         app.state.hub = Hub(world, configured_store, clock, identity)
         yield
 
-    app = FastAPI(title="XLOP WORLD", version="0.2.0", lifespan=lifespan,
+    app = FastAPI(title="XLOP WORLD", version="0.3.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     if identity is not None:
         app.include_router(identity.router)
         app.include_router(companion.router)
+        app.include_router(imagination.router)
 
     @app.get("/health")
     async def health():
