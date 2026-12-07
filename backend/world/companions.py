@@ -13,6 +13,7 @@ import uuid
 
 from anyio import CancelScope
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 
 PAIR_SECONDS = 120
@@ -21,6 +22,10 @@ MODEL_TIMEOUT = 30
 CONTEXT_INTERVAL = 2.0
 MAX_ONLINE = 16
 MAX_FRAME = 4096
+CHAT_LIMIT = 140  # Wire v1: parity with xlop_bridge is tested in CI.
+CLOSE_PROTOCOL = 4400
+CLOSE_LEASE = 4403
+CLOSE_RETRY = 1013
 MAX_ACTIONS = 12
 ACTION_WINDOW = 60.0
 AVATARS = frozenset({"ember", "moss", "moon"})
@@ -91,7 +96,7 @@ def validate_proposal(data, request_id):
     if a == {"type": "idle"}:
         return a
     if a.get("type") == "chat" and set(a) == {"type", "text"}:
-        return {"type": "chat", "text": _text(a["text"], 140, 1)}
+        return {"type": "chat", "text": _text(a["text"], CHAT_LIMIT, 1)}
     if a.get("type") == "move" and set(a) == {"type", "dx", "dy"}:
         dx, dy = a["dx"], a["dy"]
         if type(dx) is int and type(dy) is int and abs(dx) + abs(dy) == 1:
@@ -363,13 +368,31 @@ class CompanionService:
             text = frame.get("text")
             if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_FRAME:
                 raise ValueError("Invalid frame")
-            return _strict_json(text)
+            frame = _strict_json(text)
+            if not isinstance(frame, dict):
+                raise ValueError("Invalid proposal frame")
+            return frame
         finally:
             for task in (rx, stop):
                 if not task.done():
                     task.cancel()
                 with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
                     await task
+
+    @staticmethod
+    async def _unavailable(ws, status, reason):
+        # Before upgrade a bare WebSocket close is always HTTP 403 under
+        # ASGI, whatever code we pass. Keep capacity and duplicates distinct
+        # from denied access using Uvicorn's handshake denial extension.
+        if "websocket.http.response" in ws.scope.get("extensions", {}):
+            await ws.send_denial_response(JSONResponse(
+                {"detail": reason}, status_code=status, headers={"Cache-Control": "no-store"}
+            ))
+        else:
+            # Fallback for other ASGI servers: accept only to report a static
+            # close code to a valid lease, never expose a context or an actor.
+            await ws.accept()
+            await ws.close(code=CLOSE_RETRY if status == 503 else CLOSE_PROTOCOL)
 
     async def bridge(self, ws: WebSocket):
         auth = ws.headers.get("authorization", "")
@@ -381,21 +404,24 @@ class CompanionService:
         token_hash = _digest(raw)
         current, key = None, None
         accepted = False
-        close_code = 1008
+        close_code = CLOSE_LEASE
         try:
             async with self.lock:
                 row = await self._leased(token_hash)
-                if row is None or len(self.active) >= MAX_ONLINE:
+                if row is None:
                     await ws.close(code=1008)
                     return
                 key = str(row["id"])
                 if key in self.active:
-                    await ws.close(code=1008)
+                    await self._unavailable(ws, 409, "Companion already connected")
+                    return
+                if len(self.active) >= MAX_ONLINE:
+                    await self._unavailable(ws, 503, "World bridge capacity reached")
                     return
                 actor = self._actor(row)
                 context = await self.on_actor(actor, {"type": "connect"})
                 if context is None:
-                    await ws.close(code=1013)
+                    await self._unavailable(ws, 503, "World temporarily unavailable")
                     return
                 current = Active(actor)
                 self.active[key] = current
@@ -409,6 +435,7 @@ class CompanionService:
                     current.actor = self._actor(row)
                     values = await self.on_actor(current.actor, {"type": "context"})
                     if values is None:
+                        close_code = CLOSE_RETRY
                         break
                     world = values.get("world", self.world_name)
                     context = {
@@ -421,10 +448,14 @@ class CompanionService:
                 await asyncio.wait_for(ws.send_json({
                     "type": "context", "version": 1, "requestId": request_id, "context": context,
                 }), 3)
-                frame = await self._frame(ws, current)
-                if frame is None:
+                try:
+                    frame = await self._frame(ws, current)
+                    if frame is None:
+                        break
+                    proposal = validate_proposal(frame, request_id)
+                except (ValueError, RecursionError):
+                    close_code = CLOSE_PROTOCOL
                     break
-                proposal = validate_proposal(frame, request_id)
                 async with self.lock:
                     # Re-read expiry and consent just before applying the action,
                     # within the same lock as all pause/revocation operations.
@@ -440,11 +471,14 @@ class CompanionService:
                 with suppress(TimeoutError):
                     await asyncio.wait_for(current.stop.wait(), CONTEXT_INTERVAL)
         except TimeoutError:
-            close_code = 1013
+            close_code = CLOSE_RETRY
         except WebSocketDisconnect:
             close_code = 1000
         except (RuntimeError, ValueError, RecursionError):
-            pass
+            close_code = 1011  # Server/transport failure, not a lease decision.
+        except Exception:
+            close_code = 1011
+            raise
         finally:
             with CancelScope(shield=True):
                 if current is not None:

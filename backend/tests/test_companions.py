@@ -1,4 +1,7 @@
+import importlib.util
+import json
 import os
+from pathlib import Path
 import uuid
 from contextlib import asynccontextmanager
 
@@ -36,6 +39,32 @@ def test_config_refuses_urls_unknown_fields_and_wrong_types(data):
 def test_proposals_cannot_execute_unregistered_actions(action):
     with pytest.raises(ValueError):
         validate_proposal({"type": "proposal", "requestId": "id", "action": action}, "id")
+
+
+def test_bridge_and_world_chat_validation_agree_on_wire_v1():
+    # Bridge is installable alone; parity here avoids adding a runtime import
+    # dependency between the independent server and player packages.
+    location = Path(__file__).resolve().parents[2] / "bridge" / "xlop_bridge.py"
+    spec = importlib.util.spec_from_file_location("xlop_bridge_contract", location)
+    bridge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bridge)
+    for value, expected in [
+        ("x" * 140, "x" * 140), ("x" * 141, None), ("x" * 200, None),
+        (" " + "x" * 138 + " ", "x" * 138), (" " + "x" * 140, None),
+        ("🍄" * 140, "🍄" * 140), ("🍄" * 141, None),
+        ("  Žár  ", "Žár"), ("é" * 140, "é" * 140),
+        ("e\u0301" * 71, None), ("\u0344" * 71, None),  # NFC expands this character
+        ("\tAhoj", None), ("A\u200dB", None), ("A\ud800B", None), ("  ", None),
+    ]:
+        proposal = {"type": "chat", "text": value}
+        local = bridge.validated_action(json.dumps(proposal), {"exits": []})
+        if expected is None:
+            assert local == bridge.IDLE
+            with pytest.raises(ValueError):
+                validate_proposal({"type": "proposal", "requestId": "id", "action": proposal}, "id")
+        else:
+            assert local == {"type": "chat", "text": expected}
+            assert local == validate_proposal({"type": "proposal", "requestId": "id", "action": proposal}, "id")
 
 
 def test_context_projects_only_tile_and_cardinal_moves():
@@ -139,8 +168,9 @@ def test_pair_consent_ownership_and_revocation(test_app):
             response = client.post("/api/v1/companion/revoke", headers={"Origin": ORIGIN})
             assert response.status_code == 200
             assert response.json()["companion"]["connected"] is False
-            with pytest.raises(WebSocketDisconnect):
+            with pytest.raises(WebSocketDisconnect) as stopped:
                 ws.receive_json()
+            assert stopped.value.code == 4403
         with pytest.raises(WebSocketDisconnect), cli.websocket_connect("/api/v1/bridge", headers=auth):
             pass
     assert (created["id"], {"type": "disconnect"}) in actions
@@ -164,16 +194,18 @@ def test_replay_and_expiry_do_not_reach_game_rules(test_app, monkeypatch):
             ws.send_json(proposal)
             ws.receive_json()
             ws.send_json(proposal)
-            with pytest.raises(WebSocketDisconnect):
+            with pytest.raises(WebSocketDisconnect) as closed:
                 ws.receive_json()
+            assert closed.value.code == 4400
         with cli.websocket_connect("/api/v1/bridge", headers=auth) as ws:
             request_id = ws.receive_json()["requestId"]
             with psycopg.connect(dsn, options=f"-c search_path={schema}") as db:
                 db.execute("UPDATE xlop_companion SET lease_expiry = now()")
             ws.send_json({"type": "proposal", "requestId": request_id,
                           "action": {"type": "move", "dx": 1, "dy": 0}})
-            with pytest.raises(WebSocketDisconnect):
+            with pytest.raises(WebSocketDisconnect) as closed:
                 ws.receive_json()
+            assert closed.value.code == 4403
     assert [a for _, a in actions if a["type"] in {"chat", "move"}] == [
         {"type": "chat", "text": "fictional lore"}
     ]
@@ -208,3 +240,30 @@ def test_reconnect_keeps_budget_and_rejects_oversized_wire_input(test_app, monke
     assert [a for actor_id, a in actions if actor_id == saved["id"] and a["type"] in {"move", "chat"}] == [
         {"type": "move", "dx": -1, "dy": 0},
     ]
+
+
+def test_invalid_proposal_and_duplicate_socket_do_not_revoke_pairing(test_app):
+    from starlette.testclient import WebSocketDenialResponse
+    app, actions, _, _ = test_app
+    with TestClient(app) as client, TestClient(app) as cli:
+        owner(client, "a")
+        assert config(client, name="Gem", model="qwen", sharing=True, paused=False).status_code == 200
+        auth = {"Authorization": f"Bearer {exchange(cli, pair(client)).json()['token']}"}
+        with cli.websocket_connect("/api/v1/bridge", headers=auth) as ws:
+            rid = ws.receive_json()["requestId"]
+            with pytest.raises(WebSocketDenialResponse) as duplicate:
+                with cli.websocket_connect("/api/v1/bridge", headers=auth):
+                    pass
+            assert duplicate.value.status_code == 409
+            ws.send_json({"type": "proposal", "requestId": rid, "action": {"type": "chat", "text": "a" * 141}})
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 4400
+        with cli.websocket_connect("/api/v1/bridge", headers=auth) as ws:
+            ws.receive_json()
+            ws.send_json(None)
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 4400
+        assert client.get("/api/v1/companion").json()["companion"]["paired"] is True
+    assert not any(action["type"] == "chat" for _, action in actions)
