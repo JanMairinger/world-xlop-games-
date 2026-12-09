@@ -1,4 +1,4 @@
-import type { Point, World } from './protocol';
+import type { Biome, LandmarkKind, Point, World } from './protocol';
 
 type Context = CanvasRenderingContext2D;
 
@@ -72,8 +72,88 @@ function tile(c: Context, type: string, x: number, y: number, tileAt: (x: number
   }
 }
 
+type TerrainPalette = readonly [string, string, string, string, string, string, string];
+const biomes: Record<Biome, TerrainPalette> = {
+  forest: ['#244c40','#38634d','#79af72','#183b38','#61946f','#244b61','#8f9a77'],
+  meadow: ['#637e4c','#7a9358','#e3c88a','#385644','#6e9962','#2f6d79','#a1a279'],
+  mountain: ['#53646a','#66787b','#c4b391','#414957','#959e9f','#335970','#b0aaa3'],
+  wetland: ['#3d6251','#547664','#b0c386','#264847','#8cb277','#276176','#94a286'],
+  desert: ['#a77a4b','#b88b55','#e4c383','#794b3a','#b37e55','#298287','#e0a764'],
+  snow: ['#9bb5c3','#bdcfd5','#eafffd','#536c82','#d7edf0','#507b9a','#d7e2e4'],
+  mystic: ['#5b4577','#6d598d','#e3a8ee','#332d55','#bf84d3','#344f8a','#c39de9'],
+};
+function evolutionTile(c: Context, type: string, x: number, y: number, biome: Biome) {
+  const [ground, shade, sparkle, dark, vegetation, water, rock] = biomes[biome];
+  const n = (x * 53 + y * 31 + x * y * 17) >>> 0;
+  rect(c, n % 5 === 0 ? shade : ground, 0, 0, 24, 24);
+  if (type === '~') {
+    rect(c, water, 0, 0, 24, 24);
+    rect(c, shade, n % 14, n % 19 + 3, 5, 1);
+    rect(c, sparkle, (n + 7) % 17, (n + 5) % 19 + 1, 3, 1);
+  } else if (type === '=') {
+    rect(c, shade, 0, 0, 24, 24);
+    for (let i=0; i<5; i++)
+      rect(c, i % 2 ? rock : ground, (n+i*9)%21, (n+i*17)%22, 3, 1);
+  } else if (type === '#') {
+    rect(c, dark, 2, 13, 20, 9);
+    rect(c, dark, 6, 8, 13, 13);
+    rect(c, rock, 9, 3, 6, 7);
+    rect(c, rock, 6, 8, 5, 7);
+    rect(c, shade, 13, 10, 4, 8);
+    rect(c, sparkle, 10, 4, 3, 3);
+  } else if (type === 'T') {
+    rect(c, dark, 10, 6, 4, 15);
+    if (biome === 'desert') {
+      rect(c, dark, 5, 7, 4, 9); rect(c, dark, 14, 8, 5, 5);
+      rect(c, vegetation, 11, 5, 2, 13); rect(c, sparkle, 12, 4, 2, 2);
+    } else {
+      for (let j = 0;j<4;j++) {
+        rect(c, dark, 10-j*2, 3+j*3, 5+j*4, 4);
+        rect(c, vegetation, 10-j*2, 3+j*3, Math.min(7, 4+j), 2);
+      }
+      if (biome === 'mystic' || biome === 'snow') rect(c, sparkle, 11, 2, 3, 2);
+    }
+  } else {
+    for (let i=0; i<3; i++)
+      rect(c, i % 2 ? shade : dark, (n*(i+5)+6)%21, (n*(i+9)+11)%22, 2, 1);
+    if (n % 11 === 0) rect(c, sparkle, 13, 8, 2, 2);
+  }
+}
+
+export function paintLandmark(c: Context, size: number, x: number, y: number, kind: LandmarkKind) {
+  c.save();
+  c.translate(x * size, y * size); c.scale(size / 24, size / 24);
+  if (kind === 'spring' || kind === 'oasis') {
+    rect(c, '#70baa7', 5, 8, 14, 12); rect(c, '#296a80', 7, 9, 10, 9);
+    rect(c, '#95dbd4', 9, 10, 6, 2); rect(c, '#e1f4dd', 10, 8, 2, 4);
+  } else if (kind === 'grove') {
+    rect(c, '#254447', 5, 12, 14, 7); rect(c, '#93bb77', 7, 7, 10, 9);
+    rect(c, '#d4d699', 9, 6, 5, 3); rect(c, '#4b6552', 10, 15, 3, 5);
+  } else if (kind === 'peak') {
+    rect(c, '#3c415a', 5, 15, 15, 5); rect(c, '#7787a7', 8, 10, 9, 8);
+    rect(c, '#eaede1', 10, 5, 5, 7);
+  } else {
+    rect(c, '#3a3654', 6, 16, 13, 5); rect(c, '#9482aa', 8, 5, 9, 12);
+    rect(c, '#dfc6e8', 10, 7, 2, 6); rect(c, '#654b84', 14, 9, 3, 7);
+  }
+  c.restore();
+}
+
+export function paintGateway(c: Context, size: number, x: number, y: number) {
+  const left = x * size, top = y * size;
+  c.save();
+  c.translate(left, top); c.scale(size / 24, size / 24);
+  rect(c, '#312a43', 4, 2, 16, 20);
+  rect(c, '#8a76aa', 6, 3, 12, 18);
+  rect(c, '#423f68', 8, 5, 9, 14);
+  rect(c, '#d3b9fb', 11, 9, 4, 2);
+  rect(c, '#f2dfff', 14, 10, 2, 4);
+  rect(c, '#d3b9fb', 11, 13, 4, 2);
+  c.restore();
+}
+
 export function paintTerrain(
-  c: Context, world: Pick<World, 'tiles' | 'width' | 'height'>, size: number, origin: Point = { x: 0, y: 0 },
+  c: Context, world: Pick<World, 'tiles' | 'width' | 'height'>, size: number, origin: Point = { x: 0, y: 0 }, biome?: Biome,
 ) {
   const tileAt = (x: number, y: number) => world.tiles[y - origin.y]?.[x - origin.x];
   for (let y = 0; y < world.height; y++) {
@@ -81,7 +161,8 @@ export function paintTerrain(
       c.save();
       c.translate(x * size, y * size);
       c.scale(size / 24, size / 24);
-      tile(c, world.tiles[y]?.[x] ?? '#', origin.x + x, origin.y + y, tileAt);
+      if (biome) evolutionTile(c, world.tiles[y]?.[x] ?? '#', origin.x + x, origin.y + y, biome);
+      else tile(c, world.tiles[y]?.[x] ?? '#', origin.x + x, origin.y + y, tileAt);
       c.restore();
     }
   }

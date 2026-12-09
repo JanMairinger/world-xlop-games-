@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
+import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
 import type { Player, Point, Region, World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
@@ -64,7 +64,13 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       const key = 'region-' + region.id;
       const texture = this.textures.createCanvas(key, region.width * size, region.height * size);
       if (!texture) return;
-      paintTerrain(texture.getContext(), region, size, region);
+      paintTerrain(texture.getContext(), region, size, region, region.biome);
+      const landmark = region.landmark;
+      if (landmark) paintLandmark(texture.getContext(), size, landmark.x - region.x, landmark.y - region.y, landmark.kind);
+      const gate = world.gateway;
+      if (gate && gate.x >= region.x && gate.x < region.x + region.width &&
+          gate.y >= region.y && gate.y < region.y + region.height)
+        paintGateway(texture.getContext(), size, gate.x - region.x, gate.y - region.y);
       texture.refresh();
       this.terrain.set(region.id, this.add.image(region.x * size, region.y * size, key).setOrigin(0));
     }
@@ -179,7 +185,9 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     setRegion(region) {
       const current = regions.get(region.id);
       if (current && current.x === region.x && current.y === region.y &&
-          current.width === region.width && current.height === region.height &&
+          current.width === region.width && current.height === region.height && current.biome === region.biome &&
+          current.landmark?.kind === region.landmark?.kind && current.landmark?.x === region.landmark?.x &&
+          current.landmark?.y === region.landmark?.y &&
           current.tiles.every((row, i) => row === region.tiles[i])) return;
       if (current) scene.removeRegion(current.id);
       regions.set(region.id, region);

@@ -15,7 +15,7 @@
         </svg>
         <div><h1>XLOP <span>WORLD</span></h1><p>Živá fantazie lokální AI</p></div>
       </div>
-      <span class="version">ALFA 0.4.0</span>
+      <span class="version">ALFA 0.5.0</span>
     </header>
     <main>
       <header class="intro">
@@ -36,6 +36,7 @@
           <header class="panel-top">
             <span class="panel-tag"><span aria-hidden="true">⌖</span> MAPA / 01</span>
             <span class="region-location" data-testid="region-location" role="status" hidden></span>
+            <button type="button" class="secondary overview-open" data-testid="open-overview" hidden>Přehled světa</button>
             <span class="coords" id="coords">··· / ···</span>
           </header>
           <div class="game-canvas" id="game-canvas" data-testid="game-canvas" aria-label="Mapa Gemma Village" tabindex="0">
@@ -122,6 +123,26 @@
       </div>
       <footer><span><b>XLOP</b> GAME STUDIO</span><span>Ze snu stroje do světa hráčů.</span></footer>
     </main>
+    <dialog id="overview-dialog" class="overview-dialog" aria-labelledby="overview-title" data-testid="overview-dialog">
+      <header class="overview-head">
+        <div><p class="eyebrow">GENESIS / KARTOGRAFIE</p><h2 id="overview-title">Atlas světa</h2></div>
+        <button type="button" class="secondary" data-testid="close-overview">Zavřít</button>
+      </header>
+      <div class="overview-controls" aria-label="Přiblížení atlasu">
+        <button type="button" class="secondary" data-testid="overview-zoom-out" aria-label="Oddálit">−</button>
+        <button type="button" class="secondary" data-testid="overview-fit">Celý svět</button>
+        <button type="button" class="secondary" data-testid="overview-zoom-in" aria-label="Přiblížit">+</button>
+        <span data-testid="overview-scale" aria-live="polite"></span>
+      </div>
+      <svg class="overview-map" data-testid="overview-map" tabindex="0" role="img"
+        aria-label="Mapa objevených oblastí. Šipkami lze posouvat zvětšenou mapu." preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="overview-controls overview-key">
+        <span><i></i> Tvoje poloha</span><span><i></i> Viditelná AI</span>
+        <button type="button" class="secondary" data-testid="overview-follow" hidden></button>
+      </div>
+      <p class="region-note">Atlas nezobrazuje dosud neobjevený terén. Mapu můžeš posouvat tažením.</p>
+      <ol class="overview-regions" aria-label="Objevené oblasti"></ol>
+    </dialog>
     <dialog id="lore-dialog" aria-labelledby="lore-title">
       <div class="lore-portrait" aria-hidden="true" id="lore-portrait">✦</div>
       <p class="eyebrow" id="lore-type"></p>

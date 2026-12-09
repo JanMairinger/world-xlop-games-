@@ -1,5 +1,13 @@
 # Změny XLOP WORLD
 
+## 0.5.0 – Genesis Evolution
+
+- Za poslední oblastí Genesis vzniká sedm dvourozměrných krajin. Gemma Village, původní čtyři oblasti, jejich názvy a dlaždice zůstávají beze změny.
+- World DNA odděluje charakter krajiny od její geometrie. Výchozí DNA je deterministická; místní Ollama může volitelně navrhnout omezenou alternativu, která po uložení zůstává stejná.
+- Přehled objevených území zobrazuje jejich rozměry, polohu hráče i viditelných AI. Podporuje přibližování a sledování postavy na PC i mobilu.
+- Objevy, návštěvy, pojmenování a čekající příběhové návrhy ukládá PostgreSQL. Starší klienti a stávající AI Bridge zůstávají kompatibilní.
+
+
 ## 0.4.0 – Genesis Engine
 
 - Gemma Village má východní bránu do čtyř oblastí generovaných až při přiblížení. Fibonacciho dělení, seed a verze v PostgreSQL určují stejný terén i po restartu.
