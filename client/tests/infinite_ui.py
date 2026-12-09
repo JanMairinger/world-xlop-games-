@@ -5,6 +5,7 @@ Run from repository root with Vite preview on 127.0.0.1:4179:
 """
 import json
 import os
+import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -92,8 +93,7 @@ def exercise(browser, width):
     expect(board).to_have_attribute("data-x", "-1")
     expect(board).to_have_attribute("data-region-id", "west")
     expect(title).to_have_text("Západní kraj")
-    assert page.wait_for_function(
-        "Number(document.querySelector('#game-canvas').dataset.cameraX) < 0")
+    expect(board).to_have_attribute("data-camera-x", re.compile(r"^-[1-9]\d*$"))
     overview.click()
     atlas = page.get_by_test_id("overview-map")
     expect(atlas).to_have_attribute("viewBox", "-64 -64 256 192")
@@ -122,8 +122,7 @@ def exercise(browser, width):
     expect(board).to_have_attribute("data-y", "-1")
     expect(board).to_have_attribute("data-region-id", "north")
     expect(title).to_have_text("Severní kraj")
-    assert page.wait_for_function(
-        "Number(document.querySelector('#game-canvas').dataset.cameraY) < 0")
+    expect(board).to_have_attribute("data-camera-y", re.compile(r"^-[1-9]\d*$"))
     assert not errors, errors
     page.close()
 
