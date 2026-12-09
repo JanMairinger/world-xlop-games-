@@ -27,7 +27,19 @@ export type World = {
   mayor: Point & { name: string; dialogue: string };
   sign: Point & { population: number; text: string };
 };
+export type ObjectKind = 'snow_bloom' | 'river_stone' | 'sun_seed';
+export type BuildingKind = 'house' | 'well' | 'market' | 'ruins';
+export type Settlement = {
+  version: 1; name: string; kind: 'hamlet' | 'village' | 'town';
+  buildings: (Point & { kind: BuildingKind })[]; paths: Point[];
+};
+export type Civilization = {
+  type: 'civilization'; request_id?: string; region: string | null; settlement: Settlement | null;
+  objects: (Point & { id: string; kind: ObjectKind })[];
+  inventory: { kind: ObjectKind; count: number }[];
+};
 export type Response =
+  | Civilization
   | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
@@ -96,12 +108,32 @@ export const overviewFits = (r: OverviewRegion, w: World) => r.version === 3
   });
 
 
+const pointValid = (p: Point) => !!p && boundedInt(p.x,-128,255) && boundedInt(p.y,-128,191);
+const objectKinds = ['snow_bloom','river_stone','sun_seed'];
+const buildings = ['house','well','market','ruins'];
+const settlementValid = (s: Settlement) => !!s && s.version === 1 &&
+  typeof s.name === 'string' && s.name.length > 0 && s.name.length <= 120 &&
+  ['hamlet','village','town'].includes(s.kind) &&
+  Array.isArray(s.buildings) && s.buildings.length <= 32 &&
+  s.buildings.every(b => pointValid(b) && buildings.includes(b.kind)) &&
+  Array.isArray(s.paths) && s.paths.length <= 48 && s.paths.every(pointValid);
+const civilizationValid = (p: Civilization) =>
+  (p.request_id === undefined || (typeof p.request_id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.request_id))) &&
+  (p.region === null || idValid(p.region)) &&
+  (p.settlement === null || (p.region !== null && settlementValid(p.settlement))) &&
+  Array.isArray(p.objects) && p.objects.length <= 128 &&
+  p.objects.every(o => pointValid(o) && idValid(o.id) && objectKinds.includes(o.kind)) &&
+  Array.isArray(p.inventory) && p.inventory.length <= objectKinds.length &&
+  p.inventory.every(o => !!o && objectKinds.includes(o.kind) && boundedInt(o.count,1,1000));
+
 export function parsePacket(value: unknown): Response | null {
   if (typeof value !== 'string') return null;
   try {
     const packet: Response = JSON.parse(value);
     if (!packet || typeof packet !== 'object') return null;
     switch (packet.type) {
+      case 'civilization': return civilizationValid(packet) ? packet : null;
       case 'region': return regionValid(packet.region) ? packet : null;
       case 'overview': return Array.isArray(packet.regions) && packet.regions.length <= 128 &&
         packet.regions.every(overviewValid) ? packet : null;

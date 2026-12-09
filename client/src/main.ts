@@ -1,4 +1,5 @@
 import './style.css';
+import { mountCivilization } from './civilization';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
 import { mountOverview } from './overview';
@@ -20,6 +21,7 @@ const regionForm = node<HTMLFormElement>('[data-testid=region-name-form]');
 const regionName = node<HTMLInputElement>('#region-name');
 const regions = new Map<string, Region>();
 const atlas = mountOverview(setFollowing, stopMoving);
+const civilization = mountCivilization(send);
 let worldOverview: OverviewRegion[] = [];
 function refreshAtlas() {
   const merged = new Map(worldOverview.map(r => [r.id, r]));
@@ -240,6 +242,7 @@ function showPlayers(players: Player[]) {
     typeof p.nickname === 'string' && Number.isInteger(p.x) && Number.isInteger(p.y));
   currentPlayers = actual;
   const me = actual.find(p => p.id === self);
+  civilization.setPlayer(me, !!account);
   const oldRows = new Map(Array.from(playerList.children).map(entry => [((entry as HTMLElement).dataset.playerId ?? ''), entry as HTMLElement]));
   const liveMayor = actual.some(p => p.kind === 'ai' && p.role === 'mayor' && p.life_state !== 'offline');
   mayorLabel.textContent = liveMayor ? 'Původní pověst' : 'Pověst starostky';
@@ -365,7 +368,7 @@ function cancelReconnect() {
 }
 
 function leaveSession(preserveName = true) {
-  imagination.close();
+  imagination.close(); civilization.reset();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
   releaseSocket();
@@ -416,9 +419,9 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
-  let joinTier = 3;
+  let joinTier = 4;
   const sendJoin = () => {
-    const capabilities = joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
+    const capabilities = joinTier === 4 ? { genesis: true, evolution: true, infinite: true, civilization: true } : joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
     if (account) send({ type: 'join', ...capabilities });
     else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
   };
@@ -456,6 +459,7 @@ function connect() {
         guest = { nickname: packet.players.find(p => p.id === self)?.nickname ?? guest.nickname, token: packet.resumeToken };
         persistGuest();
       }
+      civilization.reset(); board?.setCivilization(undefined);
       const previousMap = map;
       map = packet.world;
       worldOverview = []; atlas.setWorld(map);
@@ -477,6 +481,8 @@ function connect() {
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'region') {
       if (state === 'online' && map && regionFits(packet.region, map)) rememberRegion(packet.region);
+    } else if (packet.type === 'civilization') {
+      if (state === 'online') { civilization.apply(packet); board?.setCivilization(packet); }
     } else if (packet.type === 'overview') {
       if (state === 'online' && map?.evolution) { worldOverview = packet.regions; refreshAtlas(); }
     } else if (packet.type === 'players') {
@@ -515,6 +521,12 @@ function connect() {
         return;
       }
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
+      if (packet.code.startsWith('object_') || packet.code === 'invalid_object') {
+        const message = packet.message?.slice(0,200) || 'Předmět se nepodařilo přesunout.';
+        civilization.reject(message);
+        notice(message);
+        return;
+      }
       notice({
         chat_rate: 'Zpráv posíláš moc rychle. Chvilku počkej.',
         world_limit: 'Tady končí současný rozsah světa. Zkus jinou cestu.',

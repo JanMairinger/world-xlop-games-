@@ -46,6 +46,9 @@ def exercise(browser, width):
             packet = json.loads(raw)
             packets.append(packet)
             if packet["type"] == "join":
+                if packet.get("civilization"):
+                    send(type="error", code="invalid_join", message="Phase A")
+                    return
                 assert packet == {"type": "join", "genesis": True, "evolution": True, "infinite": True}
                 send(type="welcome", selfId="p1", world=INFINITE, players=[hero, ai])
                 send(type="region", region=LUMI)

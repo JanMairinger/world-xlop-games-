@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
 import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
-import { mapBounds, type Player, type Point, type Region, type World } from './protocol';
+import { mapBounds, type Civilization, type Player, type Point, type Region, type World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
@@ -15,12 +15,14 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   const regions = new Map<string, Region>();
   const centerTile = (pt: Point) => ({ x: (pt.x + .5) * size, y: (pt.y + .5) * size });
   let players: Player[] = [], selfId = '', following = '';
+  let civilization: Civilization | undefined, civicSignature = '';
   class GemmaScene extends Phaser.Scene {
     private rendered = new Map<string, Actor>();
     private terrain = new Map<string, Phaser.GameObjects.Image>();
     private own?: Actor;
     private ready = false;
     private tiny = false;
+    private civic?: Phaser.GameObjects.Graphics;
     private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
 
     constructor() { super({ key: 'gemma-village' }); }
@@ -60,7 +62,9 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         this.own = undefined;
         this.ready = false;
       });
+      this.civic = this.add.graphics().setDepth(2);
       this.ready = true;
+      this.drawCivilization();
       for (const region of regions.values()) this.drawRegion(region);
       this.onResize();
       this.refreshActors();
@@ -86,6 +90,48 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         paintGateway(texture.getContext(), size, gate.x - region.x, gate.y - region.y);
       texture.refresh();
       this.terrain.set(region.id, this.add.image(region.x * size, region.y * size, key).setOrigin(0));
+    }
+
+    drawCivilization() {
+      const g = this.civic;
+      if (!this.ready || !g) return;
+      g.clear();
+      if (!civilization) return;
+      const pixel = size / 24;
+      const draw = (at: Point, color: number, x: number, y: number, w: number, h: number, alpha = 1) =>
+        g.fillStyle(color, alpha).fillRect((at.x * size) + x * pixel, (at.y * size) + y * pixel,
+          w * pixel, h * pixel);
+      for (const tile of civilization.settlement?.paths ?? []) {
+        // Paths indicate the settlement plan without hiding the older terrain.
+        draw(tile, 0xdbc29c, 1, 1, 22, 22, .21);
+        draw(tile, 0xefdcb4, 6, 8, 4, 2, .47);
+        draw(tile, 0xefdcb4, 15, 17, 3, 2, .47);
+      }
+      for (const tile of civilization.settlement?.buildings ?? []) {
+        draw(tile, 0x211c2c, 2, 19, 20, 3, .7);
+        switch (tile.kind) {
+          case 'house':
+            draw(tile, 0xbd905b, 5, 10, 14, 11);
+            draw(tile, 0x71404f, 4, 7, 16, 5); draw(tile, 0xaa5662, 7, 4, 10, 5);
+            draw(tile, 0x39283f, 10, 14, 4, 7); draw(tile, 0xffd697, 15, 13, 3, 3); break;
+          case 'well':
+            draw(tile, 0xb7b9cc, 5, 10, 14, 11); draw(tile, 0x625e7b, 7, 9, 10, 10);
+            draw(tile, 0x6ab5cd, 9, 12, 6, 5); draw(tile, 0xc3ebee, 10, 12, 4, 1); break;
+          case 'market':
+            draw(tile, 0xb69460, 4, 9, 2, 12); draw(tile, 0xb69460, 18, 9, 2, 12);
+            draw(tile, 0x9457a3, 3, 6, 18, 6); draw(tile, 0xecd995, 6, 6, 3, 6);
+            draw(tile, 0xecd995, 13, 6, 3, 6); draw(tile, 0xa86f4a, 5, 16, 14, 3); break;
+          case 'ruins':
+            draw(tile, 0x817c98, 4, 8, 5, 12); draw(tile, 0x65617c, 15, 11, 5, 9);
+            draw(tile, 0xc7bace, 5, 8, 3, 2); draw(tile, 0xa69ab3, 11, 17, 7, 3); break;
+        }
+      }
+      const shades = { snow_bloom:0x9fe0fa, river_stone:0x9db0d1, sun_seed:0xffcc75 };
+      for (const item of civilization.objects) {
+        draw(item, 0x2a2335, 8, 16, 8, 2, .75);
+        draw(item, shades[item.kind], 10, 10, 5, 5);
+        draw(item, 0xfff3dd, 11, 9, 3, 2);
+      }
     }
 
     private marker(at: Point, key: Lore, label: string, color: string) {
@@ -207,6 +253,13 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       scene.drawRegion(region);
     },
     removeRegion(id) { regions.delete(id); scene.removeRegion(id); },
+    setCivilization(next) {
+      const signature = JSON.stringify([next?.settlement, next?.objects]);
+      if (signature === civicSignature) return;
+      civicSignature = signature;
+      civilization = next;
+      scene.drawCivilization();
+    },
     destroy() { observer.disconnect(); game.destroy(true); }
   };
 }

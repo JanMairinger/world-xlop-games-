@@ -110,6 +110,11 @@ jobs:
           WORLD_URL: http://127.0.0.1:4173
           WORLD_EVIDENCE_DIR: e2e/artifacts
         run: python client/tests/infinite_ui.py
+      - name: Civilization panel on desktop and touch in Chromium
+        env:
+          WORLD_URL: http://127.0.0.1:4173
+          WORLD_EVIDENCE_DIR: e2e/artifacts
+        run: python client/tests/civilization_ui.py
       - name: Capture local stack logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 120 > compose-test.log

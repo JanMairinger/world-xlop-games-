@@ -266,3 +266,18 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
     padding-inline: .5rem;
   }
 }
+
+.civilization-panel { padding: .6rem .8rem; border-top: 1px solid var(--line); }
+.civilization-panel summary { cursor: pointer; min-height: 44px; padding-block: .7rem;
+  font-weight: 700; color: #e4d7fb; overflow-wrap: anywhere; }
+.civilization-panel summary:focus-visible { outline: 2px solid var(--violet); }
+.civilization-lists { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 220px),1fr));
+  gap: .75rem; }
+.civilization-lists h3 { margin: .2rem 0; font-size: .9rem; }
+.civilization-lists ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
+.civilization-lists li { display: flex; align-items: center; justify-content: space-between;
+  gap: .45rem; padding: .35rem; border-radius: .25rem; background: #222638; }
+.civilization-lists strong, .civilization-lists small { display: block; overflow-wrap: anywhere; }
+.civilization-lists small, .civilization-note, .civilization-empty { color: #c1cbd9; font-size: .82rem; }
+.civilization-lists button { min-height: 44px; flex-shrink: 0; }
+.civilization-note:empty { display: none; }
