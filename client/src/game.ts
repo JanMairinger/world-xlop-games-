@@ -1,18 +1,22 @@
 import Phaser from 'phaser';
-import { paintSprite, paintWorld, spriteKinds, type SpriteKind } from './art';
-import type { Player, Point, World } from './protocol';
+import { paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
+import type { Player, Point, Region, World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
-  const mapWidth = world.width * size, mapHeight = world.height * size;
+  const villageWidth = world.width * size, villageHeight = world.height * size;
+  const mapWidth = (world.genesis?.width ?? world.width) * size;
+  const mapHeight = (world.genesis?.height ?? world.height) * size;
+  const regions = new Map<string, Region>();
   const centerTile = (pt: Point) => ({ x: (pt.x + .5) * size, y: (pt.y + .5) * size });
   let players: Player[] = [], selfId = '', following = '';
   class GemmaScene extends Phaser.Scene {
     private rendered = new Map<string, Actor>();
+    private terrain = new Map<string, Phaser.GameObjects.Image>();
     private own?: Actor;
     private ready = false;
     private tiny = false;
@@ -21,7 +25,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     constructor() { super({ key: 'gemma-village' }); }
 
     create() {
-      const tiles = this.textures.createCanvas('gemma-map', mapWidth, mapHeight);
+      const tiles = this.textures.createCanvas('gemma-map', villageWidth, villageHeight);
       if (!tiles) throw new Error('Nevytvořila se textura mapy.');
       paintWorld(tiles.getContext(), world);
       tiles.refresh();
@@ -39,12 +43,30 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
         this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize, this);
         this.rendered.clear();
+        this.terrain.clear();
         this.own = undefined;
         this.ready = false;
       });
       this.ready = true;
+      for (const region of regions.values()) this.drawRegion(region);
       this.onResize();
       this.refreshActors();
+    }
+
+    removeRegion(id: string) {
+      this.terrain.get(id)?.destroy();
+      this.terrain.delete(id);
+      if (this.ready && this.textures.exists('region-' + id)) this.textures.remove('region-' + id);
+    }
+
+    drawRegion(region: Region) {
+      if (!this.ready || this.terrain.has(region.id)) return;
+      const key = 'region-' + region.id;
+      const texture = this.textures.createCanvas(key, region.width * size, region.height * size);
+      if (!texture) return;
+      paintTerrain(texture.getContext(), region, size, region);
+      texture.refresh();
+      this.terrain.set(region.id, this.add.image(region.x * size, region.y * size, key).setOrigin(0));
     }
 
     private marker(at: Point, key: Lore, label: string, color: string) {
@@ -62,7 +84,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
 
     private onResize() {
       const { width, height } = this.scale.gameSize;
-      const fit = Math.min(width / (mapWidth + 18), height / (mapHeight + 18));
+      const fit = Math.min(width / (villageWidth + 18), height / (villageHeight + 18));
       this.tiny = width < 640;
       const zoom = (this.tiny || following) ? Math.max(fit, Math.min(1.38, width / (size * 8))) : Math.max(.45, fit);
       this.cameras.main.setZoom(zoom);
@@ -71,12 +93,12 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
 
     update() {
       const camera = this.cameras.main;
-      const target = (following && this.rendered.get(following)) || (this.tiny && this.own);
-      let x = mapWidth / 2, y = mapHeight / 2;
+      const target = (following && this.rendered.get(following)) || ((this.tiny || world.genesis) && this.own);
+      let x = villageWidth / 2, y = villageHeight / 2;
       if (target) {
         const halfWidth = camera.width / camera.zoomX / 2, halfHeight = camera.height / camera.zoomY / 2;
-        if (halfWidth < x) x = Phaser.Math.Clamp(target.actor.x, halfWidth, mapWidth - halfWidth);
-        if (halfHeight < y) y = Phaser.Math.Clamp(target.actor.y, halfHeight, mapHeight - halfHeight);
+        x = halfWidth < mapWidth / 2 ? Phaser.Math.Clamp(target.actor.x, halfWidth, mapWidth - halfWidth) : mapWidth / 2;
+        if (halfHeight < mapHeight / 2) y = Phaser.Math.Clamp(target.actor.y, halfHeight, mapHeight - halfHeight);
       }
       camera.centerOn(x, y);
       const screenX = String(Math.round(x)), screenY = String(Math.round(y));
@@ -154,6 +176,16 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   return {
     setPlayers(next, id) { players = next; selfId = id; scene.refreshActors(); },
     follow(id) { following = id; scene.refreshCamera(); },
+    setRegion(region) {
+      const current = regions.get(region.id);
+      if (current && current.x === region.x && current.y === region.y &&
+          current.width === region.width && current.height === region.height &&
+          current.tiles.every((row, i) => row === region.tiles[i])) return;
+      if (current) scene.removeRegion(current.id);
+      regions.set(region.id, region);
+      scene.drawRegion(region);
+    },
+    removeRegion(id) { regions.delete(id); scene.removeRegion(id); },
     destroy() { observer.disconnect(); game.destroy(true); }
   };
 }

@@ -48,13 +48,14 @@ class Life:
     def __init__(self, store, identity, on_actor, imagination):
         self.store, self.identity, self.on_actor, self.imagination = store, identity, on_actor, imagination
         self.world = None
+        self.genesis_state = None
         self.inference = deque()
         self.busy = None
         self.router = APIRouter(prefix="/api/v1")
         self.router.add_api_route("/chronicle", self.chronicle, methods=["GET"])
 
-    async def initialize(self, world):
-        self.world = world
+    async def initialize(self, world, genesis_state=None):
+        self.world, self.genesis_state = world, genesis_state
         self.inference.clear()
         self.busy = None
         async with await self.store.connect() as conn:
@@ -279,9 +280,21 @@ class Life:
         if turn.mode == "lore":
             from .imagination import Job
             job = Job(turn.cycle, "lore", actor["ownerId"], actor["id"], actor["worldId"], 0, turn.context)
+            region = self.world.genesis.region_at(state.x, state.y) if (
+                self.genesis_state and type(state.x) is int and type(state.y) is int) else None
+
             async def chronology(conn):
                 await self._events(conn, actor, turn.cycle, ("legend",), turn.context["landmark"])
+                if region:
+                    try:
+                        await self.genesis_state.annotate(region.id, actor["id"], "ai",
+                                                          name=proposal["title"], conn=conn)
+                    except ValueError:
+                        pass  # A valid legend need not carry a suitable place name.
+
             result = await self.imagination.record_autonomous(actor, job, proposal, chronology)
+            if region and result == "applied":
+                await self.on_actor(actor, {"type": "life_region_refresh"})
             return result, "applied" if result == "applied" else "not_applied"
 
         now = time.time()

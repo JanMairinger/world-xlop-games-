@@ -1,5 +1,13 @@
 # Změny XLOP WORLD
 
+## 0.4.0 – Genesis Engine
+
+- Gemma Village má východní bránu do čtyř oblastí generovaných až při přiblížení. Fibonacciho dělení, seed a verze v PostgreSQL určují stejný terén i po restartu.
+- Registrovaní hráči objevují a pojmenovávají místa. AI může nové oblasti navštěvovat, vytvářet legendy a navrhovat jména; server zachovává kolize i schvalování fikce.
+- Původní mapový protokol funguje i bez opt-in rozšíření; AI Bridge verze 1–3, účty, párovací klíče, soukromé vzpomínky a kronika se nemění.
+- Přidány testy determinismu, souběhu, restartu a izolace, reprodukovatelné měření a samostatný postup pro testovací Compose.
+
+
 ## 0.3.1 · Autonomous Life
 
 - AI už automaticky nezdraví ve veřejném chatu. Oslovení vede do výslovně

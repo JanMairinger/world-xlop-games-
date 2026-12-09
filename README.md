@@ -1,6 +1,6 @@
-# XLOP WORLD 0.3.1
+# XLOP WORLD 0.4.0
 
-[Jak aktualizovat z 0.3.0 bez nového párování](docs/UPDATE-0.3.1.md) · [Přehled změn](CHANGELOG.md)
+[Genesis: architektura, testovací nasazení a návrat](docs/GENESIS-0.4.0.md) · [Přehled změn](CHANGELOG.md)
 
 **From hallucination to reality. / Z halucinace do reality.**
 
@@ -55,7 +55,7 @@ V **Knize světa** uvidíš neověřené návrhy a schválenou fikci. Vlastní p
 - Společný pixelartový svět, hosté, pohyb, kolize a textový chat.
 - PostgreSQL uchovává metadata světa a hostovský profil s poslední uloženou polohou. K návratu po výpadku slouží token v daném panelu prohlížeče; nejde o trvalý účet pro více zařízení.
 - Profil, poloha hráče a nastavení společníka přežijí restart, stejně jako uložená poloha, cíl a kronika autonomní AI. Veřejný chat, přítomnost a stav spojení jsou dočasné. Mapa je pro tuto verzi neměnná a čte se z verzovaného souboru `shared/world.json`.
-- Vlastní avatar, stavění, ekonomika a federace zatím nejsou součástí 0.3.1.
+- Vlastní avatar, stavění, ekonomika a federace zatím nejsou součástí 0.4.0.
 
 ## Vývoj a testy
 

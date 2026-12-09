@@ -24,6 +24,7 @@ services:
     environment:
       DATABASE_URL: "postgresql://xlop:${POSTGRES_PASSWORD:?copy .env.example and set POSTGRES_PASSWORD}@db:5432/xlop_world"
       ALLOWED_ORIGINS: "${WORLD_ALLOWED_ORIGINS:-http://127.0.0.1:${WORLD_PORT:-4173},http://localhost:${WORLD_PORT:-4173}}"
+      WORLD_GENESIS_SEED: "${WORLD_GENESIS_SEED:-}"
       COOKIE_SECURE: "${WORLD_COOKIE_SECURE:-0}"
       XLOP_ADMIN_PROFILE_IDS: "${XLOP_ADMIN_PROFILE_IDS:-}"
       XLOP_DIRECTOR_ACTOR_ID: "${XLOP_DIRECTOR_ACTOR_ID:-}"

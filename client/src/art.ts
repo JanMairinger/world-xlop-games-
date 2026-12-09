@@ -1,4 +1,4 @@
-import type { World } from './protocol';
+import type { Point, World } from './protocol';
 
 type Context = CanvasRenderingContext2D;
 
@@ -7,9 +7,9 @@ function rect(c: Context, color: string, x: number, y: number, w: number, h: num
   c.fillRect(x, y, w, h);
 }
 
-function tile(c: Context, type: string, x: number, y: number, world: World) {
+function tile(c: Context, type: string, x: number, y: number, tileAt: (x: number, y: number) => string | undefined) {
   const n = (x * 53 + y * 31 + x * y * 17) >>> 0;
-  const near = (dx: number, dy: number) => world.tiles[y + dy]?.[x + dx];
+  const near = (dx: number, dy: number) => tileAt(x + dx, y + dy);
   rect(c, ['#253c3d', '#263e40', '#283e3d', '#294341'][n % 4], 0, 0, 24, 24);
   for (let i = 0; i < 4; i++) {
     const gx = (n * (i + 11) + 9) % 21, gy = (n * (i + 7) + 7) % 21;
@@ -72,17 +72,24 @@ function tile(c: Context, type: string, x: number, y: number, world: World) {
   }
 }
 
-export function paintWorld(c: Context, world: World) {
-  const size = world.tileSize;
+export function paintTerrain(
+  c: Context, world: Pick<World, 'tiles' | 'width' | 'height'>, size: number, origin: Point = { x: 0, y: 0 },
+) {
+  const tileAt = (x: number, y: number) => world.tiles[y - origin.y]?.[x - origin.x];
   for (let y = 0; y < world.height; y++) {
     for (let x = 0; x < world.width; x++) {
       c.save();
       c.translate(x * size, y * size);
       c.scale(size / 24, size / 24);
-      tile(c, world.tiles[y]?.[x] ?? '#', x, y, world);
+      tile(c, world.tiles[y]?.[x] ?? '#', origin.x + x, origin.y + y, tileAt);
       c.restore();
     }
   }
+}
+
+export function paintWorld(c: Context, world: World) {
+  const size = world.tileSize;
+  paintTerrain(c, world, size);
   c.save();
   c.translate(world.spawn.x * size, world.spawn.y * size);
   c.scale(size / 24, size / 24);

@@ -82,6 +82,8 @@ class Peer:
     life_state: str = "idle"
     goal_label: str | None = None
     ai_role: str | None = None
+    genesis: bool = False
+    regions: dict = field(default_factory=dict)
     frames_at: deque[float] = field(default_factory=deque)
 
     def send(self, message: dict[str, Any]) -> None:
@@ -106,7 +108,7 @@ def within_window(history: deque[float], now: float, limit: int, window: float) 
 
 
 class Hub:
-    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None) -> None:
+    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None) -> None:
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
@@ -114,6 +116,8 @@ class Hub:
         self.identity = identity
         self.world_id = identity.world_id if identity else None
         self.open_sockets = 0
+        self.genesis_state = genesis_state
+        self.region_metadata: dict[str, dict] = {}
 
     def snapshot(self) -> list[dict[str, Any]]:
         people = [peer.player.public() for peer in self.connected.values() if peer.player is not None]
@@ -128,7 +132,70 @@ class Hub:
                 peer.send(message)
 
     def broadcast_players(self, *, except_peer: Peer | None = None) -> None:
-        self.broadcast({"type": "players", "players": self.snapshot()}, except_peer=except_peer)
+        people = self.snapshot()
+        for peer in self.connected.values():
+            if peer is not except_peer:
+                peer.send({"type": "players", "players": self.visible_players(peer, people)})
+
+    def visible_players(self, peer, people):
+        if not self.world.genesis or peer.genesis:
+            return people
+        return [p for p in people if p["x"] < self.world.width - 1]
+
+    async def area(self, x, y, actor=None, *, reconcile=False):
+        """Generate only chunks near an authoritative position; no client-supplied path."""
+        if not self.world.genesis or x < self.world.width - 3:
+            return
+        engine = self.world.genesis
+        local = engine.region_at(x, y)
+        if local and actor and actor.kind in {"ai", "human"}:
+            previous = self.region_metadata.get(local.id)
+            # One idempotent database write per character and cross-region entry.
+            before = engine.region_at(actor.x, actor.y)
+            if reconcile or before is None or before.id != local.id or previous is None:
+                self.region_metadata[local.id] = await self.genesis_state.discover(local.id, actor.id, actor.kind)
+        chunks = {}
+        for nearby in (x, x - 3, x + 3):
+            chunk = engine.chunk_at(nearby, y)
+            if chunk:
+                chunks[chunk.id] = chunk
+        for chunk in chunks.values():
+            if chunk.id not in self.region_metadata:
+                self.region_metadata[chunk.id] = await self.genesis_state.read(chunk.id)
+            self.send_region(chunk)
+
+    def send_region(self, chunk):
+        metadata = self.region_metadata[chunk.id]
+        message = None
+        for peer in self.connected.values():
+            if not peer.genesis or peer.regions.get(chunk.id) == metadata:
+                continue
+            if message is None:
+                message = {"type": "region", "region": chunk.public() | metadata}
+            peer.regions[chunk.id] = metadata
+            peer.send(message)
+
+    async def name_region(self, peer, data, cookie):
+        player = peer.player
+        if (not peer.genesis or player is None or player.kind != "human"
+                or set(data) != {"type", "name", "region_id"} or not isinstance(data["name"], str)
+                or not peer.token or cookie != peer.token):
+            peer.error("invalid_region_name", "Pouze přihlášený hráč může pojmenovat navštívené místo.")
+            return
+        profile = await self.identity.resolve(peer.token)
+        chunk = self.world.genesis.chunk_at(player.x, player.y)
+        if not profile or profile["id"] != player.id or chunk is None or data["region_id"] != chunk.id:
+            peer.error("invalid_region_name", "Pojmenovat lze pouze oblast, ve které právě stojíš.")
+            return
+        try:
+            result = await self.genesis_state.annotate(chunk.id, player.id, player.kind, name=data["name"])
+        except ValueError:
+            result = None
+        if not result:
+            peer.error("invalid_region_name", "Název se nepodařilo uložit.")
+            return
+        self.region_metadata[chunk.id] = result
+        self.send_region(chunk)
 
     async def leave(self, peer: Peer) -> None:
         async with self.lock:
@@ -190,6 +257,7 @@ class Hub:
                 peer = Peer(player=Player(actor_id, actor["name"], *tile, "ai", actor["avatar"]),
                             ai_role=actor.get("role"))
                 self.companions[actor_id] = peer
+                await self.area(*tile, peer.player, reconcile=True)
                 self.broadcast_players()
             if peer is None or peer.player is None:
                 return None
@@ -197,6 +265,12 @@ class Hub:
             if (player.nickname, player.avatar) != (actor["name"], actor["avatar"]):
                 peer.player = player = replace(player, nickname=actor["name"], avatar=actor["avatar"])
                 self.broadcast_players()
+            if kind == "life_region_refresh" and self.world.genesis:
+                chunk = self.world.genesis.chunk_at(player.x, player.y)
+                if chunk:
+                    self.region_metadata[chunk.id] = await self.genesis_state.read(chunk.id)
+                    self.send_region(chunk)
+                return {"accepted": True}
             if kind == "life_status":
                 peer.life_state, peer.goal_label = action["status"], action["label"]
                 self.broadcast_players()
@@ -226,6 +300,7 @@ class Hub:
                     return {"accepted": False}
                 if kind == "life_move":
                     await action["persist"]()
+                await self.area(*target, player)
                 peer.player = replace(player, x=target[0], y=target[1])
                 self.broadcast_players()
                 return {"accepted": True}
@@ -255,10 +330,16 @@ class Hub:
                 await self.move(peer, data)
             elif kind == "chat":
                 self.chat(peer, data)
+            elif kind == "name_region":
+                await self.name_region(peer, data, cookie)
             else:
                 peer.error("unknown_message", "Unsupported message type.")
 
     async def join(self, peer: Peer, data: dict[str, Any], cookie: str | None = None) -> None:
+        peer.genesis = False
+        if data.get("genesis") is True:
+            peer.genesis = self.world.genesis is not None
+            data = {key: value for key, value in data.items() if key != "genesis"}
         if data.keys() - {"type", "nickname", "resumeToken"}:
             peer.error("invalid_join", "Unsupported join fields.")
             return
@@ -302,6 +383,9 @@ class Hub:
             player = Player(str(uuid.uuid4()), nickname, *self.world.spawn)
             await self.store.create_player(self.world.id, token_digest(token), player)
 
+        if self.world.genesis and not peer.genesis and player.x >= self.world.width - 1:
+            peer.error("client_update_required", "Update the game client to resume outside Gemma Village.")
+            return
         peer.player = player
         self.connected[player.id] = peer
         peer.send({
@@ -309,11 +393,16 @@ class Hub:
             **({"resumeToken": token} if token is not None else {}),
             "protocolVersion": 1, "worldId": self.world_id,
             "world": {
-                **self.world.data,
+                **self.world.payload(peer.genesis),
                 "mayor": {**self.world.data["mayor"], "kind": "npc"},
             },
-            "players": self.snapshot(),
+            "players": self.visible_players(peer, self.snapshot()),
         })
+        await self.area(player.x, player.y, player, reconcile=True)
+        if peer.genesis:
+            for other in (*self.connected.values(), *self.companions.values()):
+                if other is not peer and other.player:
+                    await self.area(other.player.x, other.player.y)
         self.broadcast_players(except_peer=peer)
 
     async def move(self, peer: Peer, data: dict[str, Any]) -> None:
@@ -329,13 +418,14 @@ class Hub:
         peer.attempted_moves_at = now
         assert peer.player is not None
         new = replace(peer.player, x=peer.player.x + dx, y=peer.player.y + dy)
-        if not self.world.passable(new.x, new.y):
+        if not self.world.passable(new.x, new.y) or (self.world.genesis and not peer.genesis and new.x >= self.world.width - 1):
             peer.error("blocked", "You cannot walk there.")
             return
         if new.kind == "human":
             await self.identity.move(new.id, new.x, new.y)
         else:
             await self.store.move_player(self.world.id, new)
+        await self.area(new.x, new.y, peer.player)
         peer.player = new
         self.broadcast_players()
 
@@ -440,20 +530,28 @@ def create_app(
         world = load_world(map_path or Path(os.getenv("WORLD_PATH", DEFAULT_WORLD_PATH)))
         if configured_store is None:
             raise RuntimeError("DATABASE_URL is required")
+        genesis_state = None
         try:
             await configured_store.initialize(world)
             if identity is not None:
                 await identity.initialize(world.id)
                 await companion.initialize()
+                from .genesis import Genesis, HEIGHT, VILLAGE_WIDTH
+                from .genesis_state import GenesisState
+                if (world.id == "gemma-village" and (world.width, world.height) == (VILLAGE_WIDTH, HEIGHT)
+                        and world.tiles == load_world(DEFAULT_WORLD_PATH).tiles):
+                    genesis_state = GenesisState(configured_store, identity)
+                    seed = await genesis_state.initialize(os.getenv("WORLD_GENESIS_SEED") or None)
+                    world = world.with_genesis(Genesis(seed))
                 await imagination.initialize()
-                await life.initialize(world)
+                await life.initialize(world, genesis_state)
                 companion.world_name = world.data["name"]
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
-        app.state.hub = Hub(world, configured_store, clock, identity)
+        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state)
         yield
 
-    app = FastAPI(title="XLOP WORLD", version="0.3.1", lifespan=lifespan,
+    app = FastAPI(title="XLOP WORLD", version="0.4.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     if identity is not None:
         app.include_router(identity.router)

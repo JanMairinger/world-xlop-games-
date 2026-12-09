@@ -1,5 +1,5 @@
 """Canonical tile map. No user action can mutate this server-owned layout."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 from typing import Any
@@ -16,12 +16,32 @@ class WorldMap:
     height: int
     spawn: tuple[int, int]
 
+    genesis: Any = None
+
     @property
     def id(self) -> str:
         return self.data["id"]
 
     def passable(self, x: int, y: int) -> bool:
-        return 0 <= x < self.width and 0 <= y < self.height and self.tiles[y][x] in WALKABLE
+        if 0 <= x < self.width and 0 <= y < self.height:
+            return self.tiles[y][x] in WALKABLE
+        return self.genesis is not None and self.genesis.passable(x, y)
+
+    def with_genesis(self, engine):
+        from .genesis import GATE_Y, HEIGHT, VILLAGE_WIDTH
+        if self.id != "gemma-village" or (self.width, self.height) != (VILLAGE_WIDTH, HEIGHT):
+            return self
+        if not self.passable(self.width - 2, GATE_Y):
+            raise ValueError("Genesis exit is not connected to the base map")
+        rows = list(self.tiles)
+        rows[GATE_Y] = rows[GATE_Y][:-1] + "="
+        return replace(self, tiles=tuple(rows), genesis=engine)
+
+    def payload(self, expanded: bool):
+        if not expanded or self.genesis is None:
+            return self.data
+        from .genesis import WIDTH, HEIGHT
+        return self.data | {"tiles": list(self.tiles), "genesis": {"width": WIDTH, "height": HEIGHT}}
 
 
 def load_world(path: Path) -> WorldMap:
