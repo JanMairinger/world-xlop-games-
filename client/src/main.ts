@@ -392,10 +392,14 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
+  let genesisJoin = true;
+  const sendJoin = () => {
+    const capabilities = genesisJoin ? { genesis: true } : {};
+    if (account) send({ type: 'join', ...capabilities });
+    else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
+  };
   active.addEventListener('open', () => {
-    if (socket !== active) return;
-    if (account) send({ type: 'join', genesis: true });
-    else if (guest) send({ type: 'join', genesis: true, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
+    if (socket === active) sendJoin();
   });
   active.addEventListener('close', () => {
     if (socket !== active) return;
@@ -449,6 +453,13 @@ function connect() {
     } else if (packet.type === 'chat') {
       if (state === 'online') showChat(packet.nickname, packet.text, packet.kind);
     } else if (packet.type === 'error') {
+      // A cached 0.4 client can still connect while a staging server rolls
+      // back to a version that rejects new join fields.
+      if (genesisJoin && state !== 'online' && packet.code === 'invalid_join') {
+        genesisJoin = false;
+        sendJoin();
+        return;
+      }
       if (packet.code === 'session_active' && (state === 'reconnecting' || !!account)) {
         releaseSocket();
         notice('Předchozí spojení ještě končí. Zkouším to znovu.');

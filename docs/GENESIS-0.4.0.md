@@ -101,3 +101,23 @@ nikoli měření na HP Xeon E3, Dockeru nebo samostatném stroji s 8 GB RAM.
 Reprodukce v jednorázovém testovacím prostředí, kde je nainstalovaný lokální
 PostgreSQL 17 a požadavky API: vytvoř checkout baseline `227b52c` a spusť
 `python tools/benchmark_genesis.py --baseline ../xlop-world-genesis-baseline --pg-bin /usr/lib/postgresql/17/bin`.
+
+## Zkouška se skutečnou Gemmou
+
+Na izolovaném Nginx/Uvicorn/PostgreSQL 17 a CPU-only Ollama 0.40.14 vybrala
+Gemma 3 1B skutečný nabízený cíl Východní kraj 1. Došla do něj bez hráčů,
+zapsala návštěvu do kroniky a vytvořila legendu čekající na schválení.
+Návrh názvu se zobrazil odděleně od kanonického názvu. Při následném výpadku
+modelu Bridge vrátil nečinnou akci: hráč se stále mohl připojit a psát do hry.
+Ve zvláštní zkoušce ve vesnici Gemma odpověděla soukromě a její zrušený klíč
+ukončil spojení bez opakovaných pokusů.
+
+Z kořene repozitáře, po spuštění testovacího světa a místní Ollamy:
+```bash
+XLOP_E2E_URL=http://127.0.0.1:4194 \
+XLOP_E2E_OLLAMA_URL=http://127.0.0.1:11434 \
+  python -m unittest discover -s e2e -p test_genesis_live.py -v
+```
+Použij zkušební svět bez dřívějšího názvu první lokality. Očekávaný výsledek
+je návštěva východního kraje a nový návrh názvu. Jde o zkoušku skutečné inference,
+ne deterministický příslib, že model v každém běhu vybere stejný cíl.
