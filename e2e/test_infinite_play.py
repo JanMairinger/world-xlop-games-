@@ -34,6 +34,8 @@ STEPS = (("ArrowRight", 1, 0), ("ArrowLeft", -1, 0), ("ArrowDown", 0, 1), ("Arro
 
 def reach_collectible(page, terrain, target, region_origin):
     start = (14, -1)
+    # The portal crossing was also a move; let the authoritative 125 ms interval elapse.
+    page.wait_for_timeout(160)
     explored = set()
     left, top = region_origin
 

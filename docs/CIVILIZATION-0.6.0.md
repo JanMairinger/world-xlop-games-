@@ -14,6 +14,13 @@ The migration adds only `xlop_civ_settlement`, `xlop_civ_object` `xlop_civ_event
 
 Release gates after this first slice: isolated real-browser test and before/after CPU and database growth measurements on comparable hardware; UI/browser and actual test status are recorded in the PR. A per-world cap of 250,000 successful pickup/drop events stops new object writes rather than deleting history or silently dropping idempotency receipts; before long-running public use, prepare an archival policy.
 
+## Verified locally on disposable infrastructure
+
+- 138 backend tests passed on PostgreSQL 17.12; one optional test was skipped.
+- Actual `pg_dump` / `pg_restore` preserved settlement, object ownership, inventory, journal and budget. Starting the Phase A binary against the restored database and returning to Phase B preserved those rows and the held item.
+- The separate synthetic 0.5.0 upgrade/rollback fixture still preserves Lumiflora, profile, pairing, position, memories and history.
+- Local CPU-only evidence is not a benchmark for HP. GitHub CI and target-hardware performance remain separate gates.
+
 ## Browser evidence
 
 - [Desktop inventory](civilization/inventory-desktop.png): real browser on a disposable Nginx/Uvicorn/PostgreSQL stack.
