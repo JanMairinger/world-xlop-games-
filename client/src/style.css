@@ -201,3 +201,9 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
 .chronicle-list time { display: block; font-size: .76rem; color: var(--dim); margin-top: .2rem; }
 .ai-autonomy-row { margin-top: .75rem; border-top: 1px solid var(--line); padding-top: .65rem; }
 .ai-autonomy-row button { min-height: 44px; }
+
+.region-location { min-width: 0; overflow-wrap: anywhere; color: #80e7d8; font-size: .82rem; text-align: center; }
+.coords, .panel-tag { white-space: nowrap; }
+.region-note { color: #b7c8ca; font-size: .82rem; margin: .25rem .9rem .65rem; }
+.region-form .region-note { margin-inline: 0; }
+.region-form { padding: .3rem .9rem .8rem; }

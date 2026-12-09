@@ -83,7 +83,11 @@ def sites_for(world: WorldMap) -> tuple[Site, ...]:
         return tuple(result)
 
     if world.id == "gemma-village":
-        return tuple(site for site in _VILLAGE_SITES if world.passable(*site.tile))
+        sites = tuple(site for site in _VILLAGE_SITES if world.passable(*site.tile))
+        if world.genesis:
+            sites += tuple(Site("g_" + region.id[:24], f"Východní kraj {index}", *region.center)
+                           for index, region in enumerate(world.genesis.regions, 1))
+        return sites
 
     x, y = world.spawn
     sign = world.data["sign"]
@@ -161,6 +165,16 @@ def choices(world: WorldMap, start: Tile, occupied=(), recent=()) -> tuple[Site,
     blocked = set(occupied)
     candidates = tuple(site for site in sites_for(world)
                        if site.tile != start and site.tile not in blocked)
+    if world.genesis:
+        # Only the next/previous area, plus the nearest spot in the direction
+        # of the east gate. No planner traversal of remote inactive chunks.
+        generated = [site for site in candidates if site.id.startswith("g_")]
+        near = [site for site in generated if abs(site.x - start[0]) <= 16]
+        if start[0] < world.width and generated:
+            first = generated[0]
+            near = [first] if start[0] >= 18 else []
+        local = [site for site in candidates if not site.id.startswith("g_")]
+        candidates = tuple(near + local) if start[0] >= 18 else tuple(local)
     reachable = _search(world, start, {site.tile for site in candidates}, blocked)
     valid = [site for site in candidates if site.tile in reachable]
     # The two most recent sites should not be offered again while there are

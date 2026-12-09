@@ -2,7 +2,7 @@ import './style.css';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
 import { mountProfile, savedProfile, type Profile } from './profile';
-import { parsePacket, type ActorKind, type LifeState, type Player, type Point, type World } from './protocol';
+import { parsePacket, regionFits, type ActorKind, type LifeState, type Player, type Point, type Region, type World } from './protocol';
 
 const node = <T extends HTMLElement>(selector: string) => {
   const match = document.querySelector<T>(selector);
@@ -12,6 +12,13 @@ const node = <T extends HTMLElement>(selector: string) => {
 const gameCanvas = node('#game-canvas');
 const landing = node('#landing');
 const coords = node('#coords');
+const regionLocation = node('[data-testid=region-location]');
+const genesisHint = node('[data-testid=genesis-hint]');
+const regionProposal = node('[data-testid=region-proposal]');
+const regionForm = node<HTMLFormElement>('[data-testid=region-name-form]');
+const regionName = node<HTMLInputElement>('#region-name');
+const regions = new Map<string, Region>();
+let namingRegion = '';
 const connection = node('[data-testid=connection]');
 const joinForm = node<HTMLFormElement>('#join-form');
 const nickInput = node<HTMLInputElement>('#nickname');
@@ -87,6 +94,7 @@ function setStatus(next: Status) {
   keyboardHint.hidden = !online;
   touchPad.hidden = !online;
   if (!online) { stopMoving(); setFollowing(''); }
+  updateRegionUI();
 }
 
 function notice(message = '') {
@@ -130,12 +138,63 @@ liveMayor.addEventListener('click', () => {
 node('[data-testid=interact-mayor]').addEventListener('click', () => lore('mayor'));
 node('[data-testid=interact-sign]').addEventListener('click', () => lore('sign'));
 
+function regionAt(p: Point) {
+  return [...regions.values()].find(r => p.x >= r.x && p.x < r.x + r.width &&
+    p.y >= r.y && p.y < r.y + r.height);
+}
+
+function updateRegionUI() {
+  const who = currentPlayers.find(p => p.id === (following || self));
+  const inside = !!(map?.genesis && state === 'online' && who);
+  regionLocation.hidden = !inside;
+  const region = who && inside ? regionAt(who) : undefined;
+  const inVillage = who && map && who.x < map.width && who.y < map.height;
+  const label = !inside ? '' : inVillage ? map?.name ?? 'Gemma Village' :
+    region?.name ?? (region?.discovered ? 'Objevená oblast bez názvu' : 'Neprozkoumaná oblast');
+  if (regionLocation.textContent !== label) regionLocation.textContent = label;
+  gameCanvas.dataset.regionId = region?.id ?? '';
+  const editable = inside && !following && account && region?.discovered && !region.name ? region.id : '';
+  if (namingRegion !== editable) {
+    namingRegion = editable;
+    regionName.value = '';
+  }
+  regionForm.hidden = !editable;
+  genesisHint.hidden = !(inside && inVillage && !following);
+  const proposal = editable && region?.suggestedName ? 'Návrh AI: ' + region.suggestedName : '';
+  regionProposal.hidden = !proposal;
+  if (regionProposal.textContent !== proposal) regionProposal.textContent = proposal;
+}
+
+function rememberRegion(region: Region) {
+  for (const known of regions.values()) {
+    if (known.id === region.id) continue;
+    if (region.x < known.x + known.width && known.x < region.x + region.width &&
+        region.y < known.y + known.height && known.y < region.y + region.height) return;
+  }
+  // 0.4.0 fits comfortably; bound client memory even if a future server sends more.
+  if (!regions.has(region.id) && regions.size >= 24) {
+    const oldest = regions.keys().next().value;
+    if (oldest !== undefined) { regions.delete(oldest); board?.removeRegion(oldest); }
+  }
+  regions.delete(region.id);
+  regions.set(region.id, region);
+  board?.setRegion(region);
+  updateRegionUI();
+}
+
+regionForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = regionName.value.trim();
+  if (account && namingRegion && name) send({ type: 'name_region', region_id: namingRegion, name });
+});
+
 function setFollowing(id: string) {
   following = id;
   const target = currentPlayers.find(p => p.kind === 'ai' && p.id === id);
   if (!target) following = '';
   board?.follow(following);
   gameCanvas.dataset.followId = following;
+  updateRegionUI();
   cameraControls.hidden = !following;
   cameraStatus.textContent = target ? 'Sleduješ: ' + target.nickname : '';
   for (const item of playerList.querySelectorAll<HTMLButtonElement>('[data-testid=follow-ai]')) {
@@ -241,6 +300,7 @@ function showPlayers(players: Player[]) {
   }
   for (const entry of oldRows.values()) entry.remove();
   board?.setPlayers(actual, self);
+  updateRegionUI();
   if (following) {
     const target = actual.find(p => p.id === following && p.kind === 'ai');
     if (!target) setFollowing('');
@@ -295,6 +355,8 @@ function leaveSession(preserveName = true) {
   board?.destroy();
   board = undefined;
   map = undefined;
+  regions.clear();
+  gameCanvas.setAttribute('aria-label', 'Mapa Gemma Village');
   landing.hidden = false;
   if (dialog.open) dialog.close();
   const empty = document.createElement('p');
@@ -330,10 +392,14 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
+  let genesisJoin = true;
+  const sendJoin = () => {
+    const capabilities = genesisJoin ? { genesis: true } : {};
+    if (account) send({ type: 'join', ...capabilities });
+    else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
+  };
   active.addEventListener('open', () => {
-    if (socket !== active) return;
-    if (account) send({ type: 'join' });
-    else if (guest) send({ type: 'join', nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
+    if (socket === active) sendJoin();
   });
   active.addEventListener('close', () => {
     if (socket !== active) return;
@@ -368,8 +434,11 @@ function connect() {
       }
       const previousMap = map;
       map = packet.world;
-      if (!board || !previousMap || previousMap.id !== map.id || previousMap.tiles.join() !== map.tiles.join()) {
+      if (!board || !previousMap || previousMap.id !== map.id || previousMap.tiles.join() !== map.tiles.join() ||
+          previousMap.genesis?.width !== map.genesis?.width || previousMap.genesis?.height !== map.genesis?.height) {
         board?.destroy();
+        regions.clear();
+        gameCanvas.setAttribute('aria-label', map.genesis ? 'Mapa světa: Gemma Village a okolí' : 'Mapa Gemma Village');
         board = makeBoard(gameCanvas, map, lore);
       }
       showPlayers(packet.players);
@@ -377,11 +446,20 @@ function connect() {
       notice();
       setStatus('online');
       gameCanvas.focus({ preventScroll: true });
+    } else if (packet.type === 'region') {
+      if (state === 'online' && map && regionFits(packet.region, map)) rememberRegion(packet.region);
     } else if (packet.type === 'players') {
       if (state === 'online') showPlayers(packet.players);
     } else if (packet.type === 'chat') {
       if (state === 'online') showChat(packet.nickname, packet.text, packet.kind);
     } else if (packet.type === 'error') {
+      // A cached 0.4 client can still connect while a staging server rolls
+      // back to a version that rejects new join fields.
+      if (genesisJoin && state !== 'online' && packet.code === 'invalid_join') {
+        genesisJoin = false;
+        sendJoin();
+        return;
+      }
       if (packet.code === 'session_active' && (state === 'reconnecting' || !!account)) {
         releaseSocket();
         notice('Předchozí spojení ještě končí. Zkouším to znovu.');
@@ -407,6 +485,7 @@ function connect() {
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
       notice({
         chat_rate: 'Zpráv posíláš moc rychle. Chvilku počkej.',
+        invalid_region_name: 'Název se nepodařilo uložit. Zkontroluj oblast a zkus jiný název.',
         invalid_chat: 'Zpráva není platná nebo je příliš dlouhá.',
         invalid_move: 'Touto cestou se nedá jít.',
       }[packet.code] ?? 'Vesnice tento požadavek nepřijala.');

@@ -116,7 +116,12 @@ class AutonomousLifeAcceptance(unittest.TestCase):
                         page.get_by_test_id("open-ai-settings").tap()
                         page.get_by_test_id("dialogue-sharing").check()
                         page.get_by_test_id("memory-save").tap()
-                        page.get_by_test_id("imagination-tab-dialogue").tap()
+                        # Tabs deliberately ignore navigation while a write is in flight.
+                        expect(page.locator("#imagination-feedback")).to_have_text("Nastavení souhlasu je uložené.")
+                        expect(page.get_by_test_id("memory-save")).to_be_enabled()
+                        dialogue_tab = page.get_by_test_id("imagination-tab-dialogue")
+                        dialogue_tab.tap()
+                        expect(dialogue_tab).to_have_attribute("aria-current", "true")
                         expect(page.get_by_test_id("dialogue-send")).to_be_enabled()
 
                         self.assertTrue(owner.success("PUT", AUTONOMY, {
