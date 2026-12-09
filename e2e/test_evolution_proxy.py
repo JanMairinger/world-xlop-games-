@@ -1,4 +1,6 @@
 """TLS/Origin/cookie acceptance through a disposable loopback Nginx proxy."""
+from base64 import b64encode
+from http.client import HTTPSConnection
 from http.cookies import SimpleCookie
 import json
 import os
@@ -9,7 +11,6 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPSHandler, ProxyHandler, Request
 
-from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
 BASE = os.environ.get("XLOP_E2E_TLS_URL")
@@ -28,6 +29,7 @@ class EvolutionTLSAcceptance(unittest.TestCase):
         self.assertTrue(Path(CA).is_file())
         self.ssl = ssl.create_default_context(cafile=CA)
         self.http = build_opener(ProxyHandler({}), HTTPSHandler(context=self.ssl))
+        self.origin = origin
         self.ws = f"wss://{origin.netloc}/ws"
 
     def get(self, path, *, origin=BASE, cookie=None):
@@ -70,7 +72,22 @@ class EvolutionTLSAcceptance(unittest.TestCase):
             self.assertEqual((welcome["type"], welcome["selfId"]), ("welcome", record["id"]))
         for bad in (None, "https://separate-origin.invalid"):
             with self.subTest(origin=bad):
-                with self.assertRaises(InvalidStatus) as rejected:
-                    with connect(self.ws, ssl=self.ssl, proxy=None, origin=bad, open_timeout=15):
-                        self.fail("Improper WebSocket origin was accepted")
-                self.assertEqual(rejected.exception.response.status_code, 403)
+                # Assert a real HTTP rejection of the upgrade at the TLS edge.
+                # A WebSocket client is required for the positive case, but
+                # not for an HTTP refusal before the protocol switches.
+                headers = {
+                    "Connection": "Upgrade", "Upgrade": "websocket",
+                    "Sec-WebSocket-Version": "13",
+                    "Sec-WebSocket-Key": b64encode(os.urandom(16)).decode("ascii"),
+                    "Cookie": cookie,
+                }
+                if bad is not None:
+                    headers["Origin"] = bad
+                edge = HTTPSConnection(self.origin.hostname, self.origin.port,
+                                       context=self.ssl, timeout=10)
+                try:
+                    edge.request("GET", "/ws", headers=headers)
+                    with edge.getresponse() as rejected:
+                        self.assertEqual(rejected.status, 403)
+                finally:
+                    edge.close()
