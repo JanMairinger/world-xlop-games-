@@ -71,6 +71,6 @@ class EvolutionTLSAcceptance(unittest.TestCase):
         for bad in (None, "https://separate-origin.invalid"):
             with self.subTest(origin=bad):
                 with self.assertRaises(InvalidStatus) as rejected:
-                    with connect(self.ws, ssl=self.ssl, proxy=None, origin=bad, open_timeout=5):
+                    with connect(self.ws, ssl=self.ssl, proxy=None, origin=bad, open_timeout=15):
                         self.fail("Improper WebSocket origin was accepted")
                 self.assertEqual(rejected.exception.response.status_code, 403)

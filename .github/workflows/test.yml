@@ -148,9 +148,10 @@ jobs:
           docker compose -p xlop-world-tls --env-file .env.tls up --build --detach --wait
           cat >"$fixture/nginx.conf" <<'NGINX'
           pid /tmp/nginx.pid;
+          error_log /dev/stderr info;
           events {}
           http {
-            access_log off;
+            access_log /dev/stdout;
             client_body_temp_path /tmp/client;
             proxy_temp_path /tmp/proxy;
             fastcgi_temp_path /tmp/fastcgi;
@@ -188,6 +189,7 @@ jobs:
           docker logs --tail 40 xlop-ci-tls || true
           docker rm --force xlop-ci-tls || true
           if [ -f .env.tls ]; then
+            docker compose -p xlop-world-tls --env-file .env.tls logs --no-color --tail 70 web api || true
             docker compose -p xlop-world-tls --env-file .env.tls down --volumes --remove-orphans
           fi
 
