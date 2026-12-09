@@ -70,9 +70,11 @@ class Frontier:
                 regions.append(region.public() | data | {"version": 1})
         regions.extend(self.outline.values())
         packet = {"type": "overview", "regions": regions}
+        extension = getattr(self.hub, "infinite", None)
+        expanded = {"type": "overview", "regions": [*regions, *extension.outline.values()]} if extension else packet
         for target in [peer] if peer else self.hub.connected.values():
             if target.evolution:
-                target.send(packet)
+                target.send(expanded if target.infinite else packet)
 
     def sync(self, peer):
         if not peer.evolution or peer.player is None:

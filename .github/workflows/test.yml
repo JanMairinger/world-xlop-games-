@@ -105,6 +105,11 @@ jobs:
           XLOP_E2E_RESTART: docker compose restart api
           XLOP_E2E_ADMIN_FILE: .env.ci-admin.json
         run: python -m unittest discover -s e2e -v
+      - name: Responsive Lumiflora header and signed atlas in Chromium
+        env:
+          WORLD_URL: http://127.0.0.1:4173
+          WORLD_EVIDENCE_DIR: e2e/artifacts
+        run: python client/tests/infinite_ui.py
       - name: Capture local stack logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 120 > compose-test.log
@@ -195,7 +200,7 @@ jobs:
 
 
   upgrade:
-    name: 0.4.0 upgrade, rollback and backup restore
+    name: 0.5.0 upgrade, rollback and backup restore
     runs-on: ubuntu-latest
     needs: checks
     timeout-minutes: 18
@@ -203,8 +208,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 569769d9b29977fa062d388632e376e74a7c29d7
-          path: .baseline-040
+          ref: c81dc1ba19c80ac1e3dc3b90ccc6734e130becb7
+          path: .baseline-050
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -213,38 +218,46 @@ jobs:
           cache-dependency-path: |
             e2e/requirements.txt
             bridge/requirements.txt
-      - name: Upgrade and rollback without resetting the existing database
+      - name: Preserve the synthetic original world across upgrade and rollback
         run: |
+          set -o pipefail
           python -m pip install -r e2e/requirements.txt
           umask 077
-          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4191\n' "$(openssl rand -hex 24)" > .env.upgrade
-          old() { docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" -f .baseline-040/compose.yaml "$@"; }
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4191\nWORLD_GENESIS_SEED=upgrade-060-synthetic\n' "$(openssl rand -hex 24)" > .env.upgrade
+          old() { docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" -f .baseline-050/compose.yaml "$@"; }
           new() { docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" "$@"; }
           export XLOP_E2E_URL=http://127.0.0.1:4191
           old up --build --detach --wait
-          python e2e/upgrade_050.py seed .env.upgrade-state
+          PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py seed .env.upgrade-state
+          old stop api
+          PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py sql-fixture .env.upgrade-state |
+            old exec -T db psql -v ON_ERROR_STOP=1 -U xlop -d xlop_world
+          old up --detach --no-deps --wait api
+          PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py baseline .env.upgrade-state
+          RASTER="$(PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py raster .env.upgrade-state)"
+          test -n "$RASTER"
+          test "$RASTER" = "$(PYTHONPATH=backend python e2e/upgrade_060.py raster .env.upgrade-state)"
+          old stop api
           old exec -T db pg_dump -U xlop -Fc xlop_world > .env.upgrade-backup
           old exec -T db createdb -U xlop xlop_restore
           old exec -T db pg_restore -U xlop --exit-on-error -d xlop_restore < .env.upgrade-backup
-          SQL="SELECT p.id,p.world_id,a.id,a.lease_hash,m.id,m.body,l.id,l.body,l.status FROM xlop_profile p
-               JOIN xlop_companion a ON a.owner_id=p.id AND a.world_id=p.world_id
-               JOIN xlop_imagination_memory m ON m.profile_id=p.id AND m.actor_id=a.id AND m.world_id=p.world_id
-               JOIN xlop_imagination_lore l ON l.actor_id=a.id AND l.world_id=p.world_id
-               WHERE a.lease_hash IS NOT NULL ORDER BY m.id,l.id"
-          ORIGINAL="$(old exec -T db psql -U xlop -d xlop_world -At -c "$SQL")"
-          RESTORED="$(old exec -T db psql -U xlop -d xlop_restore -At -c "$SQL")"
+          SQL="SELECT 'profile', row_to_json(p)::text FROM xlop_profile p
+               UNION ALL SELECT 'companion', row_to_json(a)::text FROM xlop_companion a
+               UNION ALL SELECT 'memory', row_to_json(m)::text FROM xlop_imagination_memory m
+               UNION ALL SELECT 'lore', row_to_json(l)::text FROM xlop_imagination_lore l
+               UNION ALL SELECT 'config', row_to_json(c)::text FROM xlop_genesis_config c
+               UNION ALL SELECT 'v1 region', row_to_json(r)::text FROM xlop_genesis_region r
+               UNION ALL SELECT 'v1 visit', row_to_json(v)::text FROM xlop_genesis_visit v
+               UNION ALL SELECT 'chronicle', row_to_json(h)::text FROM xlop_life_chronicle h
+               UNION ALL SELECT 'v2 region', row_to_json(r)::text FROM xlop_evolution_region r
+               UNION ALL SELECT 'v2 visit', row_to_json(v)::text FROM xlop_evolution_visit v
+               UNION ALL SELECT 'v2 event', row_to_json(e)::text FROM xlop_evolution_event e
+               ORDER BY 1, 2"
+          snapshot() { old exec -T db psql -v ON_ERROR_STOP=1 -U xlop -d "$1" -At -c "$SQL"; }
+          ORIGINAL="$(snapshot xlop_world)"
           test -n "$ORIGINAL"
-          test "$ORIGINAL" = "$RESTORED"
-          V1_SQL="SELECT 'config', row_to_json(c)::text FROM xlop_genesis_config c
-                  UNION ALL SELECT 'region', row_to_json(r)::text FROM xlop_genesis_region r
-                  UNION ALL SELECT 'visit', row_to_json(v)::text FROM xlop_genesis_visit v
-                  UNION ALL SELECT 'chronicle', row_to_json(h)::text FROM xlop_life_chronicle h
-                  ORDER BY 1, 2"
-          V1_ORIGINAL="$(old exec -T db psql -U xlop -d xlop_world -At -c "$V1_SQL")"
-          V1_RESTORED="$(old exec -T db psql -U xlop -d xlop_restore -At -c "$V1_SQL")"
-          test -n "$V1_ORIGINAL"
-          test "$V1_ORIGINAL" = "$V1_RESTORED"
-          echo "Isolated restored DB preserves v1 seed, names, discoveries, profile, pairing, memory, lore and chronicle"
+          test "$ORIGINAL" = "$(snapshot xlop_restore)"
+          echo "Synthetic PostgreSQL backup preserves v1/v2 history, DNA, provenance, coordinates and pairing"
           cat > .env.upgrade-restore.yaml <<'YAML'
           services:
             api:
@@ -252,17 +265,17 @@ jobs:
                 DATABASE_URL: "postgresql://xlop:${POSTGRES_PASSWORD:?disposable fixture password required}@db:5432/xlop_restore"
           YAML
           docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" \
-            -f .baseline-040/compose.yaml -f "$PWD/.env.upgrade-restore.yaml" \
+            -f .baseline-050/compose.yaml -f "$PWD/.env.upgrade-restore.yaml" \
             up --detach --no-deps --wait api
-          python e2e/upgrade_050.py restored .env.upgrade-state
+          PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py restored .env.upgrade-state
           new up --build --detach --no-deps --wait api web
-          python e2e/upgrade_050.py upgrade .env.upgrade-state
+          PYTHONPATH=backend python e2e/upgrade_060.py upgrade .env.upgrade-state
+          test "$ORIGINAL" = "$(snapshot xlop_world)"
           old up --build --detach --no-deps --wait api web
-          python e2e/upgrade_050.py rollback .env.upgrade-state
+          PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py rollback .env.upgrade-state
+          test "$ORIGINAL" = "$(snapshot xlop_world)"
       - name: Remove disposable upgrade project
         if: always()
         run: |
-          if [ -f .env.upgrade ]; then
-            docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" down --volumes --remove-orphans
-          fi
+          if [ -f .env.upgrade ]; then docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" down --volumes --remove-orphans; fi
           rm -f .env.upgrade-state .env.upgrade-backup .env.upgrade-restore.yaml

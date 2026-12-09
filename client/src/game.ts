@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
-import type { Player, Point, Region, World } from './protocol';
+import { mapBounds, type Player, type Point, type Region, type World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
@@ -9,8 +9,9 @@ export type Board = { setPlayers(players: Player[], selfId: string): void; follo
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
   const villageWidth = world.width * size, villageHeight = world.height * size;
-  const mapWidth = (world.genesis?.width ?? world.width) * size;
-  const mapHeight = (world.genesis?.height ?? world.height) * size;
+  const limits = mapBounds(world);
+  const mapWidth = limits.width * size, mapHeight = limits.height * size;
+  const minX = limits.minX * size, minY = limits.minY * size;
   const regions = new Map<string, Region>();
   const centerTile = (pt: Point) => ({ x: (pt.x + .5) * size, y: (pt.y + .5) * size });
   let players: Player[] = [], selfId = '', following = '';
@@ -35,6 +36,18 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         if (!texture) throw new Error('Nevytvořila se textura postavy.');
         paintSprite(texture.getContext(), kind);
         texture.refresh();
+      }
+      if (world.gateways?.length) {
+        const texture = this.textures.createCanvas('frontier-gate', size, size);
+        if (texture) {
+          paintGateway(texture.getContext(), size, 0, 0);
+          texture.refresh();
+          for (const gate of world.gateways) {
+            const pos = centerTile(gate);
+            this.add.image(pos.x, pos.y, 'frontier-gate').setDepth(1)
+              .setRotation(Math.atan2(gate.dy, gate.dx));
+          }
+        }
       }
       this.marker(world.sign, 'sign', '1B?', '#ffd88f');
       this.scriptedMayor = this.marker(world.mayor, 'mayor', 'Gemma · pověst', '#e3c9ff');
@@ -103,8 +116,8 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       let x = villageWidth / 2, y = villageHeight / 2;
       if (target) {
         const halfWidth = camera.width / camera.zoomX / 2, halfHeight = camera.height / camera.zoomY / 2;
-        x = halfWidth < mapWidth / 2 ? Phaser.Math.Clamp(target.actor.x, halfWidth, mapWidth - halfWidth) : mapWidth / 2;
-        if (halfHeight < mapHeight / 2) y = Phaser.Math.Clamp(target.actor.y, halfHeight, mapHeight - halfHeight);
+        x = halfWidth < mapWidth / 2 ? Phaser.Math.Clamp(target.actor.x, minX + halfWidth, minX + mapWidth - halfWidth) : minX + mapWidth / 2;
+        if (halfHeight < mapHeight / 2) y = Phaser.Math.Clamp(target.actor.y, minY + halfHeight, minY + mapHeight - halfHeight);
       }
       camera.centerOn(x, y);
       const screenX = String(Math.round(x)), screenY = String(Math.round(y));
@@ -143,7 +156,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
             padding: { x: 3, y: 1 }
           }).setOrigin(.5, 1);
           const actor = this.add.container(pos.x, pos.y, [sprite, title]);
-          actor.setDepth((mine ? 10000 : 10) + player.y);
+          actor.setDepth((mine ? 10000 : 10) + player.y - limits.minY);
           info = { actor, sprite, label: title, gridX: player.x, gridY: player.y };
           this.rendered.set(player.id, info);
         } else {
@@ -153,7 +166,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
             this.tweens.killTweensOf(info.actor);
             this.tweens.add({ targets: info.actor, ...pos, duration: 96, ease: 'Linear' });
             info.gridX = player.x; info.gridY = player.y;
-            info.actor.setDepth((mine ? 10000 : 10) + player.y);
+            info.actor.setDepth((mine ? 10000 : 10) + player.y - limits.minY);
           }
         }
         if (mine) this.own = info;

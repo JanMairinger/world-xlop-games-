@@ -1,5 +1,13 @@
 # Změny XLOP WORLD
 
+## 0.6.0 – Infinite Civilization, fáze A
+
+- Svět za čtyřmi průchody roste postupně do nových oblastí se zápornými i kladnými souřadnicemi. Původní mapy, DNA a data zůstávají stejné.
+- Nový klient vykresluje malé bloky kolem hráče a atlas zobrazuje jen objevené oblasti. Hlavička s názvem Lumiflora je čitelná i na 320 px.
+- Nové pomezí má trvalé DNA, názvy, návštěvy a pozice. Limit růstu i místní model jsou volitelné provozní volby.
+- Fáze B (osady, stavby, předměty a inventář) zatím není implementovaná.
+
+
 ## 0.5.0 – Genesis Evolution
 
 - Za poslední oblastí Genesis vzniká sedm dvourozměrných krajin. Gemma Village, původní čtyři oblasti, jejich názvy a dlaždice zůstávají beze změny.
