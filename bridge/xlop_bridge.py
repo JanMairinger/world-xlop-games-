@@ -33,6 +33,8 @@ BRIDGE_V3 = "xlop.bridge.v3"
 GOAL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}", re.ASCII)
 LORE_TITLE_LIMIT = 60
 LORE_TEXT_LIMIT = 360
+EVOLUTION_KINDS = ("name", "motif", "landmark", "settlement", "legend")
+EVOLUTION_TEXT_LIMIT = 48
 LORE_CATEGORIES = {
     "rumour": "fáma", "legend": "legenda", "dream": "sen", "event": "návrh příběhu",
 }
@@ -64,7 +66,7 @@ FOCUSED_PROMPTS = {
 }
 
 
-def action_schema(exits, focus=None, *, category=None, choices=()):
+def action_schema(exits, focus=None, *, category=None, choices=(), evolution=False):
     """Fixed action shapes; each move matches one offered exit exactly."""
     def shape(kind, **fields):
         return {
@@ -83,11 +85,27 @@ def action_schema(exits, focus=None, *, category=None, choices=()):
     if focus == "lore":
         # The model only supplies prose. The negotiated turn provides type and
         # category, so small models need not regenerate protocol metadata.
-        return {"type": "object", "additionalProperties": False, "required": ["title", "text"],
+        properties = {
+            "title": {"type": "string", "minLength": 1, "maxLength": 36},
+            "text": {"type": "string", "minLength": 1, "maxLength": 96},
+        }
+        basic = {"type": "object", "additionalProperties": False, "required": ["title", "text"],
+                 "properties": properties}
+        if evolution:
+            suggestion = {
+                "type": "object", "additionalProperties": False, "required": ["kind", "text"],
                 "properties": {
-                    "title": {"type": "string", "minLength": 1, "maxLength": 36},
-                    "text": {"type": "string", "minLength": 1, "maxLength": 96},
-                }}
+                    "kind": {"type": "string", "enum": list(EVOLUTION_KINDS)},
+                    "text": {"type": "string", "minLength": 1, "maxLength": EVOLUTION_TEXT_LIMIT},
+                },
+            }
+            # An explicit second shape keeps the idea genuinely optional while
+            # giving small constrained models a complete alternative to emit.
+            with_suggestion = {"type": "object", "additionalProperties": False,
+                               "required": ["evolution", "title", "text"],
+                               "properties": {"evolution": suggestion, **properties}}
+            return {"anyOf": [with_suggestion, basic]}
+        return basic
     if focus == "goal":
         return {"type": "object", "additionalProperties": False, "required": ["goal_id"],
                 "properties": {"goal_id": {"type": "string", "enum": [choice["id"] for choice in choices]}}}
@@ -226,6 +244,16 @@ def bounded_text(value, limit):
     return None
 
 
+def _evolution_suggestion(value):
+    if not isinstance(value, dict) or set(value) != {"kind", "text"}:
+        return None
+    kind, text = value["kind"], bounded_text(value["text"], EVOLUTION_TEXT_LIMIT)
+    if (kind not in EVOLUTION_KINDS or text is None or not any(c.isalnum() for c in text)
+            or any(c not in " -'’" and unicodedata.category(c)[0] not in "LMN" for c in text)):
+        return None
+    return {"kind": kind, "text": text}
+
+
 def _wire_packet(raw, version):
     if not isinstance(raw, str) or len(raw.encode("utf-8", "surrogatepass")) > FRAME_LIMIT:
         return None
@@ -292,6 +320,8 @@ def _wire_packet(raw, version):
             if landmark is None:
                 return None
             bounded["landmark"] = landmark
+            if context.get("evolution") is True:
+                bounded["evolution"] = True
     elif mode == "goal":
         choices = goal_choices(context.get("choices"))
         if choices is None:
@@ -365,12 +395,17 @@ def _decision(raw, context):
         if any(obj["goal_id"] == choice["id"] for choice in context.get("choices", [])):
             return obj, "goal"
         return IDLE.copy(), "invalid_goal"
-    if kind == "lore" and set(obj) == {"type", "category", "title", "text"}:
+    lore_fields = {"type", "category", "title", "text"}
+    evolution = context.get("evolution") is True
+    if kind == "lore" and (set(obj) == lore_fields or (evolution and set(obj) == lore_fields | {"evolution"})):
         category = obj["category"]
         title = bounded_text(obj["title"], LORE_TITLE_LIMIT)
         value = bounded_text(obj["text"], LORE_TEXT_LIMIT)
         if isinstance(category, str) and category in LORE_CATEGORIES and category == context.get("category") and title and value:
-            return {"type": "lore", "category": category, "title": title, "text": value}, "lore"
+            action = {"type": "lore", "category": category, "title": title, "text": value}
+            if evolution and (suggestion := _evolution_suggestion(obj.get("evolution"))):
+                action["evolution"] = suggestion
+            return action, "lore"
         return IDLE.copy(), "invalid_lore"
     if kind == "move" and set(obj) == {"type", "dx", "dy"} and cardinal(obj["dx"], obj["dy"]):
         if {"dx": obj["dx"], "dy": obj["dy"]} in context.get("exits", []):
@@ -415,6 +450,7 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
                                "rejected" if action == IDLE else "accepted"), reason, started)
         return action
 
+    evolution = focus == "lore" and context.get("evolution") is True
     choices = goal_choices(context.get("choices")) if focus == "goal" else ()
     if focus == "goal" and not choices:
         return result(IDLE.copy(), "no_legal_goals", "idle")
@@ -427,8 +463,11 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
         if focus == "goal":
             return result({"type": "goal", "goal_id": choices[0]["id"]}, "goal")
         if focus == "lore":
-            return result({"type": "lore", "category": context["category"], "title": "Zkouška zápisu",
-                           "text": "Testovací fikce z mostu, nikoli výsledek inference."}, "lore")
+            action = {"type": "lore", "category": context["category"], "title": "Zkouška zápisu",
+                      "text": "Testovací fikce z mostu, nikoli výsledek inference."}
+            if evolution:
+                action["evolution"] = {"kind": "motif", "text": "Putující stíny"}
+            return result(action, "lore")
         return result({"type": "chat", "text": "Dnes mají stíny ve vesnici svoje vlastní hodiny."}, "chat")
     message = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
     if focus == "move" and not context["exits"]:
@@ -457,8 +496,15 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
                    'Vymysli dvouslovný titulek a jednu větu do osmi slov. ')
         if site:
             message += 'Použij uvedené místo. Následující příklad ukazuje jen formát, neopisuj jej. '
-        message += 'Vrať pouze JSON: {"title":"Mlžný kámen","text":"Kámen se rozezpíval přímo pod věží."}'
         tokens = 120
+        if evolution:
+            message += ('Zkus nejdřív nabídnout krátký návrh pro toto místo (do 48 znaků). '
+                        'Druh je name, motif, landmark, settlement nebo legend. Bez nápadu klíč evolution vynech. '
+                        'Vrať pouze JSON jako {"evolution":{"kind":"motif","text":"Měsíční poutníci"},'
+                        '"title":"Mlžný kámen","text":"Zvon zní pod věží."}.')
+            tokens = 144
+        else:
+            message += 'Vrať pouze JSON: {"title":"Mlžný kámen","text":"Kámen se rozezpíval přímo pod věží."}'
     if provider == "ollama":
         endpoint = "/api/generate"
         payload = {
@@ -466,7 +512,8 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
             "system": system,
             "prompt": message,
             "stream": False,
-            "format": action_schema(context.get("exits", []), focus, category=context.get("category"), choices=choices),
+            "format": action_schema(context.get("exits", []), focus, category=context.get("category"),
+                                    choices=choices, evolution=evolution),
             "options": {"num_predict": tokens, "temperature": 0.3},
         }
     else:
@@ -506,15 +553,19 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
             if not isinstance(raw, str) or len(raw.encode("utf-8", "surrogatepass")) > 4096:
                 raise ValueError
             story = strict_json(raw)
-            if not isinstance(story, dict) or set(story) != {"title", "text"}:
+            fields = {"title", "text"}
+            if (not isinstance(story, dict)
+                    or (set(story) != fields and not (evolution and set(story) == fields | {"evolution"}))):
                 raise ValueError
             title, value = bounded_text(story["title"], 36), bounded_text(story["text"], 96)
             if not title or not value:
                 raise ValueError
         except (ValueError, RecursionError, UnicodeError):
             return result(IDLE.copy(), "invalid_lore")
-        return result({"type": "lore", "category": context["category"], "title": title,
-                       "text": value}, "lore")
+        action = {"type": "lore", "category": context["category"], "title": title, "text": value}
+        if evolution and (suggestion := _evolution_suggestion(story.get("evolution"))):
+            action["evolution"] = suggestion
+        return result(action, "lore")
     if focus == "goal":
         try:
             if not isinstance(raw, str) or len(raw.encode("utf-8", "surrogatepass")) > 256:

@@ -87,6 +87,12 @@ def sites_for(world: WorldMap) -> tuple[Site, ...]:
         if world.genesis:
             sites += tuple(Site("g_" + region.id[:24], f"Východní kraj {index}", *region.center)
                            for index, region in enumerate(world.genesis.regions, 1))
+        if world.evolution:
+            labels = {"forest": "Les", "meadow": "Louka", "mountain": "Hory", "wetland": "Mokřady",
+                      "desert": "Poušť", "snow": "Sněžná krajina", "mystic": "Tajemná krajina"}
+            sites += tuple(Site("e_" + r.id[:24], labels[dna["biome"]] + f" {i}", *r.center)
+                           for i, r in enumerate(world.evolution.regions, 1)
+                           if (dna := world.evolution.dna(r)) is not None)
         return sites
 
     x, y = world.spawn
@@ -123,7 +129,7 @@ def _search(world: WorldMap, start: Tile, targets: set[Tile],
             continue
         x, y = current
         for dx, dy in _CARDINAL:
-            tile = x + dx, y + dy
+            tile = world.target(x, y, dx, dy)
             if tile in parents or tile in blocked or not world.passable(*tile):
                 continue
             parents[tile] = current
@@ -173,8 +179,13 @@ def choices(world: WorldMap, start: Tile, occupied=(), recent=()) -> tuple[Site,
         if start[0] < world.width and generated:
             first = generated[0]
             near = [first] if start[0] >= 18 else []
-        local = [site for site in candidates if not site.id.startswith("g_")]
-        candidates = tuple(near + local) if start[0] >= 18 else tuple(local)
+        local = [site for site in candidates if not site.id.startswith(("g_", "e_"))]
+        frontier = [site for site in candidates if site.id.startswith("e_")
+                    and start[0] >= 54 and abs(site.x-start[0]) + abs(site.y-start[1]) <= 42]
+        frontier.sort(key=lambda site: abs(site.x-start[0]) + abs(site.y-start[1]))
+        if start[0] >= 64:
+            local = []
+        candidates = tuple(frontier[:3] + near + local) if start[0] >= 18 else tuple(local)
     reachable = _search(world, start, {site.tile for site in candidates}, blocked)
     valid = [site for site in candidates if site.tile in reachable]
     # The two most recent sites should not be offered again while there are

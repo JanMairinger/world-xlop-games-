@@ -207,3 +207,37 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
 .region-note { color: #b7c8ca; font-size: .82rem; margin: .25rem .9rem .65rem; }
 .region-form .region-note { margin-inline: 0; }
 .region-form { padding: .3rem .9rem .8rem; }
+
+.overview-open { padding-inline: .65rem; }
+.overview-dialog { width: min(45rem, calc(100vw - 1.5rem)); max-height: 92dvh; overflow-y: auto; }
+.overview-head, .overview-controls { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.overview-head { justify-content: space-between; margin-block-end: 1rem; }
+.overview-head h2, .overview-head p { margin: 0; }
+.overview-controls button { min-height: 44px; min-width: 44px; }
+.overview-map { margin-block: .8rem; display: block; width: 100%; aspect-ratio: 2 / 1;
+  background: #101725; border: 1px solid #625a87; border-radius: .4rem; touch-action: none; cursor: grab; }
+.overview-map:active { cursor: grabbing; }
+.overview-map text { fill: #fff3da; paint-order: stroke; stroke: #202538; stroke-width: .26px; pointer-events: none; }
+.overview-region { stroke: #a4a8ba; stroke-width: .65px; vector-effect: non-scaling-stroke; }
+.overview-marker { stroke: #172436; stroke-width: .4px; }
+.overview-key span { display: inline-flex; gap: .3rem; align-items: center; }
+.overview-key i { width: .68rem; height: .68rem; border-radius: 50%; background: #ffdb91; }
+.overview-key span:nth-child(2) i { background: #9af7df; }
+.overview-regions { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: .4rem .8rem;
+  padding-inline-start: 1.2rem; margin-block: .4rem; }
+@media (max-width: 450px) {
+  .overview-open { min-height: 42px; }
+  .overview-dialog { max-height: 92dvh; padding: .8rem; }
+  .overview-map { min-height: 9rem; }
+}
+.panel-top { gap: .45rem; }
+.panel-top .region-location { min-width: 0; overflow-wrap: anywhere; }
+.overview-open { flex-shrink: 0; }
+@media (max-width: 450px) {
+  .panel-top { padding-inline: .42rem; }
+  .overview-open { padding-inline: .4rem; }
+}
+.overview-regions li { overflow-wrap: anywhere; }
+@media (max-width: 450px) {
+  .overview-regions { padding-inline-start: 0; gap: .3rem .6rem; font-size: .82rem; list-style-position: inside; }
+}

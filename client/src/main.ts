@@ -1,8 +1,9 @@
 import './style.css';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
+import { mountOverview } from './overview';
 import { mountProfile, savedProfile, type Profile } from './profile';
-import { parsePacket, regionFits, type ActorKind, type LifeState, type Player, type Point, type Region, type World } from './protocol';
+import { biomeLabels, parsePacket, regionFits, type ActorKind, type LifeState, type OverviewRegion, type Player, type Point, type Region, type World } from './protocol';
 
 const node = <T extends HTMLElement>(selector: string) => {
   const match = document.querySelector<T>(selector);
@@ -18,6 +19,15 @@ const regionProposal = node('[data-testid=region-proposal]');
 const regionForm = node<HTMLFormElement>('[data-testid=region-name-form]');
 const regionName = node<HTMLInputElement>('#region-name');
 const regions = new Map<string, Region>();
+const atlas = mountOverview(setFollowing, stopMoving);
+let worldOverview: OverviewRegion[] = [];
+function refreshAtlas() {
+  const merged = new Map(worldOverview.map(r => [r.id, r]));
+  for (const r of regions.values()) {
+    if (!r.regionId && r.discovered && !merged.has(r.id)) merged.set(r.id, { ...r, discovered: true });
+  }
+  atlas.setRegions([...merged.values()]);
+}
 let namingRegion = '';
 const connection = node('[data-testid=connection]');
 const joinForm = node<HTMLFormElement>('#join-form');
@@ -150,16 +160,21 @@ function updateRegionUI() {
   const region = who && inside ? regionAt(who) : undefined;
   const inVillage = who && map && who.x < map.width && who.y < map.height;
   const label = !inside ? '' : inVillage ? map?.name ?? 'Gemma Village' :
-    region?.name ?? (region?.discovered ? 'Objevená oblast bez názvu' : 'Neprozkoumaná oblast');
+    region?.name ?? (region?.discovered ? (region.biome ? biomeLabels[region.biome] : 'Objevená oblast bez názvu') : 'Neprozkoumaná oblast');
   if (regionLocation.textContent !== label) regionLocation.textContent = label;
-  gameCanvas.dataset.regionId = region?.id ?? '';
-  const editable = inside && !following && account && region?.discovered && !region.name ? region.id : '';
+  gameCanvas.dataset.regionId = region?.regionId ?? region?.id ?? '';
+  const editable = inside && !following && account && region?.discovered && !region.name
+    ? (region.regionId ?? region.id) : '';
+  if (map?.gateway) {
+    genesisHint.textContent = inVillage ? 'Brána z vesnice je na východě (X 29 / Y 11).'
+      : `Průchod do nových krajů: X ${map.gateway.x} / Y ${map.gateway.y}. Jdi na východ.`;
+  } else genesisHint.textContent = 'Brána z vesnice je na východě (X 29 / Y 11).';
   if (namingRegion !== editable) {
     namingRegion = editable;
     regionName.value = '';
   }
   regionForm.hidden = !editable;
-  genesisHint.hidden = !(inside && inVillage && !following);
+  genesisHint.hidden = !(inside && !following && (inVillage || (map?.gateway && who && who.x >= 50 && who.x < 64)));
   const proposal = editable && region?.suggestedName ? 'Návrh AI: ' + region.suggestedName : '';
   regionProposal.hidden = !proposal;
   if (regionProposal.textContent !== proposal) regionProposal.textContent = proposal;
@@ -179,6 +194,7 @@ function rememberRegion(region: Region) {
   regions.delete(region.id);
   regions.set(region.id, region);
   board?.setRegion(region);
+  if (!region.regionId) refreshAtlas();
   updateRegionUI();
 }
 
@@ -189,9 +205,12 @@ regionForm.addEventListener('submit', event => {
 });
 
 function setFollowing(id: string) {
+  const previous = following;
   following = id;
   const target = currentPlayers.find(p => p.kind === 'ai' && p.id === id);
   if (!target) following = '';
+  if (map?.evolution && previous !== following) send({ type: 'follow_region', actor_id: following || null });
+  atlas.setPlayers(currentPlayers, self, following);
   board?.follow(following);
   gameCanvas.dataset.followId = following;
   updateRegionUI();
@@ -301,6 +320,7 @@ function showPlayers(players: Player[]) {
   for (const entry of oldRows.values()) entry.remove();
   board?.setPlayers(actual, self);
   updateRegionUI();
+  atlas.setPlayers(currentPlayers, self, following);
   if (following) {
     const target = actual.find(p => p.id === following && p.kind === 'ai');
     if (!target) setFollowing('');
@@ -355,7 +375,7 @@ function leaveSession(preserveName = true) {
   board?.destroy();
   board = undefined;
   map = undefined;
-  regions.clear();
+  regions.clear(); worldOverview = []; atlas.setWorld(undefined);
   gameCanvas.setAttribute('aria-label', 'Mapa Gemma Village');
   landing.hidden = false;
   if (dialog.open) dialog.close();
@@ -392,9 +412,9 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
-  let genesisJoin = true;
+  let joinTier = 2;
   const sendJoin = () => {
-    const capabilities = genesisJoin ? { genesis: true } : {};
+    const capabilities = joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
     if (account) send({ type: 'join', ...capabilities });
     else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
   };
@@ -434,6 +454,7 @@ function connect() {
       }
       const previousMap = map;
       map = packet.world;
+      worldOverview = []; atlas.setWorld(map);
       if (!board || !previousMap || previousMap.id !== map.id || previousMap.tiles.join() !== map.tiles.join() ||
           previousMap.genesis?.width !== map.genesis?.width || previousMap.genesis?.height !== map.genesis?.height) {
         board?.destroy();
@@ -442,12 +463,16 @@ function connect() {
         board = makeBoard(gameCanvas, map, lore);
       }
       showPlayers(packet.players);
+      refreshAtlas();
+      if (map.evolution && following) send({ type: 'follow_region', actor_id: following });
       landing.hidden = true;
       notice();
       setStatus('online');
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'region') {
       if (state === 'online' && map && regionFits(packet.region, map)) rememberRegion(packet.region);
+    } else if (packet.type === 'overview') {
+      if (state === 'online' && map?.evolution) { worldOverview = packet.regions; refreshAtlas(); }
     } else if (packet.type === 'players') {
       if (state === 'online') showPlayers(packet.players);
     } else if (packet.type === 'chat') {
@@ -455,8 +480,8 @@ function connect() {
     } else if (packet.type === 'error') {
       // A cached 0.4 client can still connect while a staging server rolls
       // back to a version that rejects new join fields.
-      if (genesisJoin && state !== 'online' && packet.code === 'invalid_join') {
-        genesisJoin = false;
+      if (joinTier > 0 && state !== 'online' && packet.code === 'invalid_join') {
+        joinTier -= 1;
         sendJoin();
         return;
       }
@@ -466,6 +491,7 @@ function connect() {
         retry();
         return;
       }
+      if (packet.code === 'invalid_follow' && following) setFollowing('');
       if (packet.code === 'invalid_resume') {
         leaveSession();
         notice('Tuto relaci už nejde obnovit. Vstup jako nový host.');
@@ -485,6 +511,8 @@ function connect() {
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
       notice({
         chat_rate: 'Zpráv posíláš moc rychle. Chvilku počkej.',
+        region_preparing: 'Nový kraj se připravuje. Zkus stejný krok za chvilku.',
+        invalid_follow: 'Tuto postavu už na mapě nejde sledovat.',
         invalid_region_name: 'Název se nepodařilo uložit. Zkontroluj oblast a zkus jiný název.',
         invalid_chat: 'Zpráva není platná nebo je příliš dlouhá.',
         invalid_move: 'Touto cestou se nedá jít.',

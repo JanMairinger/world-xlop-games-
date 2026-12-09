@@ -121,7 +121,7 @@ def _optional_context_text(value, limit, fallback):
         return fallback
 
 
-def _validate_v2_proposal(data, request_id, mode, context):
+def _validate_v2_proposal(data, request_id, mode, context, *, allow_evolution=False):
     a = data["action"]  # callers check the frame envelope before this
     if mode == "goal":
         if a == {"type": "idle"}:
@@ -138,12 +138,30 @@ def _validate_v2_proposal(data, request_id, mode, context):
         return action
     if a == {"type": "idle"}:
         return a
-    if (not isinstance(a, dict) or set(a) != {"type", "title", "category", "text"}
+    fields = {"type", "title", "category", "text"}
+    evolution = allow_evolution and context.get("evolution") is True
+    if (not isinstance(a, dict)
+            or (set(a) != fields and not (evolution and set(a) == fields | {"evolution"}))
             or a["type"] != "lore" or a["category"] != context["category"]):
         raise ValueError("Not the requested lore proposal")
     from .imagination import safe_content
-    return {"type": "lore", "category": a["category"],
-            "title": safe_content(a["title"], 60), "text": safe_content(a["text"], 360)}
+    cleaned = {"type": "lore", "category": a["category"],
+               "title": safe_content(a["title"], 60), "text": safe_content(a["text"], 360)}
+    optional = a.get("evolution")
+    if evolution and isinstance(optional, dict) and set(optional) == {"kind", "text"}:
+        kind = optional["kind"]
+        if kind in ("name", "motif", "landmark", "settlement", "legend"):
+            try:
+                # This overlays fiction only; neither extra JSON keys nor
+                # punctuation needed for URLs/control can become proposals.
+                value = safe_content(optional["text"], 48)
+                if any(c.isalnum() for c in value) and all(
+                    c in " -'’" or unicodedata.category(c)[0] in "LMN" for c in value
+                ):
+                    cleaned["evolution"] = {"kind": kind, "text": value}
+            except ValueError:
+                pass  # The approved shape of the base legend is independent.
+    return cleaned
 
 
 def _safe_context(values):
@@ -737,7 +755,9 @@ class CompanionService:
                     return CLOSE_PROTOCOL
                 status, reason = "rejected", "invalid"
                 try:
-                    proposal = _validate_v2_proposal(frame, rid, turn.mode, context)
+                    proposal = _validate_v2_proposal(
+                        frame, rid, turn.mode, context, allow_evolution=autonomous is not None and job is None
+                    )
                 except (ValueError, RecursionError):
                     proposal = None
                 async with self.lock:

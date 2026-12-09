@@ -214,8 +214,12 @@ class Life:
                         candidate = replace(state, x=x, y=y, next_step=now+STEP_SECONDS, blocked=0, steps=state.steps+1)
                         await self.save(actor, candidate)
                         self._swap(state, candidate)
-                step = await self.on_actor(actor, {"type": "life_move", "dx": x-here[0], "dy": y-here[1],
-                                                   "persist": persist})
+                # A negotiated world portal is one cardinal move even if its
+                # endpoints jump across the untouched legacy boundary tile.
+                dx, dy = x-here[0], y-here[1]
+                step = await self.on_actor(actor, {"type": "life_move",
+                                                   "dx": (dx > 0) - (dx < 0),
+                                                   "dy": (dy > 0) - (dy < 0), "persist": persist})
                 if not step or not step.get("accepted"):
                     await self._blocked(actor, state, now)
             return None, STEP_SECONDS if state.goal else .05
@@ -228,7 +232,8 @@ class Life:
             # Reserve the persistent quota before inference (restart or bad output
             # is not permission to retry; only the next successful trip can seed lore).
             turn = LifeTurn("lore", {"category": "legend", "topic": "village",
-                                     "landmark": site.label}, cycle=state.cycle)
+                                     "landmark": site.label} |
+                            ({"evolution": True} if site.id.startswith("e_") else {}), cycle=state.cycle)
             candidate = replace(state, lore_at=now+LORE_COOLDOWN, lore_site=None)
             await self.save(actor, candidate)
             self._swap(state, candidate)
@@ -293,8 +298,13 @@ class Life:
                         pass  # A valid legend need not carry a suitable place name.
 
             result = await self.imagination.record_autonomous(actor, job, proposal, chronology)
-            if region and result == "applied":
-                await self.on_actor(actor, {"type": "life_region_refresh"})
+            if result == "applied":
+                if region:
+                    await self.on_actor(actor, {"type": "life_region_refresh"})
+                if self.world.evolution and state.x is not None and state.y is not None and state.x >= 64:
+                    proposed = proposal.get("evolution") or {"kind": "legend", "text": proposal["title"]}
+                    await self.on_actor(actor, {"type": "life_evolution_proposal",
+                                               "category": proposed["kind"], "value": proposed["text"]})
             return result, "applied" if result == "applied" else "not_applied"
 
         now = time.time()
