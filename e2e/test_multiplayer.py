@@ -89,6 +89,40 @@ def expect_pos(page, x, y):
     expect(game(page)).to_have_attribute("data-y", str(y))
 
 
+def cross_north_gate(page, socket, player_id, outbound, *, key):
+    """Retry a rejected move, never a move with a delayed position response."""
+    def result(payload):
+        packet = json.loads(payload)
+        if packet['type'] == 'error':
+            return True
+        return packet['type'] == 'players' and any(
+            p['id'] == player_id and (p['x'], p['y']) != (14, 1)
+            for p in packet['players']
+        )
+
+    deadline = time.monotonic() + 10
+    replies = []
+    while time.monotonic() < deadline:
+        count = len(outbound)
+        with socket.expect_event('framereceived', predicate=result,
+                                 timeout=max(1, (deadline - time.monotonic()) * 1000)) as incoming:
+            page.keyboard.press(key)
+        # A tap must issue one northbound movement, never two.
+        assert outbound[count:] == [{'type': 'move', 'dx': 0, 'dy': -1}], outbound[count:]
+        reply = json.loads(incoming.value)
+        if reply['type'] == 'players':
+            player = next(p for p in reply['players'] if p['id'] == player_id)
+            assert (player['x'], player['y']) == (14, -1), player
+            expect_pos(page, 14, -1)
+            return
+        replies.append(reply['code'])
+        assert reply['code'] in ('region_preparing', 'move_rate'), reply
+        expect_pos(page, 14, 1)
+        # Rate limit / async region admission. Only a rejection permits a retry.
+        page.wait_for_timeout(175)
+    raise AssertionError(f'North gate never admitted a move: {replies}')
+
+
 def expect_peer(page, player, xy=None, *, present=True):
     page.wait_for_function(
         """({player, xy, present}) => {
