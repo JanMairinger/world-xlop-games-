@@ -1,5 +1,10 @@
 # Změny XLOP WORLD
 
+## Připravované: Retro 3D Adventure (prototyp fáze A, návrh 0.8.0)
+
+- Volitelný pohled z první osoby v Gemma Village. Hráči v 2D a 3D sdílejí svět, pozici, chat a AI. Za hranicemi vesnice zůstává 2D.
+- [Ovládání, testy, měření a návrat](docs/RETRO-3D-ADVENTURE.md).
+
 ## 0.6.0 – Infinite Civilization, fáze B3 (stavby)
 
 - Hráči i hosté si mohou zblízka prohlédnout dům, studnu, tržiště nebo ruiny. [Popis a testy](docs/CIVILIZATION-BUILDINGS-0.6.0.md).

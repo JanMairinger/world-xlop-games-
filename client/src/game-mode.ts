@@ -10,6 +10,8 @@ export function mountGameMode(options: {
   stop: () => void;
   steer: (direction?: Direction) => void;
   action: () => void;
+  unlockLook?: () => boolean;
+  suspendLook?: () => void;
 }) {
   const root = document.documentElement;
   const enterButton = byTest('mode-enter');
@@ -87,6 +89,7 @@ export function mountGameMode(options: {
     if (previous !== next) {
       actionPointer = undefined;
       options.stop();
+      options.suspendLook?.();
     }
     if (focus && previous !== next) {
       // Focus a toggle rather than the chat field, so the phone keyboard is optional.
@@ -105,6 +108,7 @@ export function mountGameMode(options: {
     if (!active) return;
     options.stop();
     actionPointer = undefined;
+    options.suspendLook?.();
     setPanel(undefined, false);
     active = false;
     if (inventory.open !== hadInventoryOpen) inventory.open = hadInventoryOpen;
@@ -133,6 +137,7 @@ export function mountGameMode(options: {
     beforeScrollY = scrollY;
     hadInventoryOpen = inventory.open;
     options.stop();
+    options.suspendLook?.();
     root.dataset.gameMode = 'true';
     hud.hidden = false;
     tools.append(players);
@@ -273,6 +278,7 @@ export function mountGameMode(options: {
     if (!active || event.defaultPrevented || document.querySelector('dialog[open]')) return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      if (options.unlockLook?.()) return;
       if (panel) setPanel(undefined); else leave();
     } else if (event.code === 'KeyE' && !panel && !event.repeat && !event.altKey && !event.ctrlKey &&
                !event.metaKey && !(event.target as HTMLElement).matches(editor)) {

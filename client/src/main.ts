@@ -4,6 +4,7 @@ import { mountCivilization } from './civilization';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
 import { mountGameMode, type Direction as LocalDirection } from './game-mode';
+import { mountRetro } from './retro-mode';
 import { mountOverview } from './overview';
 import { mountProfile, savedProfile, type Profile } from './profile';
 import { biomeLabels, parsePacket, regionFits, type ActorKind, type LifeState, type OverviewRegion, type Player, type Point, type Region, type World } from './protocol';
@@ -22,7 +23,7 @@ const regionProposal = node('[data-testid=region-proposal]');
 const regionForm = node<HTMLFormElement>('[data-testid=region-name-form]');
 const regionName = node<HTMLInputElement>('#region-name');
 const regions = new Map<string, Region>();
-const atlas = mountOverview(setFollowing, stopMoving);
+const atlas = mountOverview(setFollowing, stopForOverlay);
 const civilization = mountCivilization(send);
 let worldOverview: OverviewRegion[] = [];
 function refreshAtlas() {
@@ -60,7 +61,7 @@ const lifeLabels: Record<LifeState, string> = {
 };
 const dialog = node<HTMLDialogElement>('#lore-dialog');
 const liveMayor = node<HTMLButtonElement>('[data-testid=live-mayor]');
-const imagination = mountImagination(stopMoving);
+const imagination = mountImagination(stopForOverlay);
 
 const storageKey = 'xlop-world-guest-v1';
 const accountKey = 'xlop-world-join-profile-v1';
@@ -88,7 +89,19 @@ let lastMove = -Infinity;
 const heldKeys = new Map<string, LocalDirection>();
 const gameMode = mountGameMode({
   canvas: gameCanvas, stop: stopMoving, action: modeAction,
+  unlockLook: () => retro.unlock(), suspendLook: () => retro.suspend(),
   steer(direction) { if (direction) makeHold(direction); else stopHold(); },
+});
+const retroFeedback = node('#retro-feedback');
+const retro = mountRetro({
+  host: gameCanvas, stop: stopMoving, action: modeAction,
+  resumeClassic: active => board?.visible(active),
+  blocksLook: () => gameMode.blocksMove(),
+  feedback(text) {
+    retroFeedback.textContent = text;
+    retroFeedback.hidden = !text;
+    notice(text);
+  },
 });
 const actionLabel = node('#mode-action-label');
 const actionButton = node<HTMLButtonElement>('[data-testid=mode-action]');
@@ -147,6 +160,7 @@ function setStatus(next: Status) {
   keyboardHint.hidden = !online;
   touchPad.hidden = !online;
   gameMode.status(next);
+  retro.status(next);
   gameMode.feedback(next === 'reconnecting' ? 'Obnovuji spojení…' : '');
   if (!online) { stopMoving(); setFollowing(''); }
   refreshModeAction();
@@ -176,7 +190,7 @@ function persistGuest() {
 
 function lore(what: 'sign' | 'mayor') {
   if (!map || !dialog.isConnected || dialog.open || state !== 'online') return;
-  stopMoving();
+  stopForOverlay();
   const mayor = what === 'mayor';
   node('#lore-portrait').textContent = mayor ? '✦' : '⚑';
   node('#lore-type').textContent = mayor ? 'MÍSTNÍ POVĚST · PŘEDEM NAPSANÝ DIALOG' : 'ZÁZNAM VESNICE · NEOVĚŘENO';
@@ -264,6 +278,7 @@ function setFollowing(id: string) {
   if (map?.evolution && previous !== following) send({ type: 'follow_region', actor_id: following || null });
   atlas.setPlayers(currentPlayers, self, following);
   board?.follow(following);
+  retro.follow(following);
   gameCanvas.dataset.followId = following;
   updateRegionUI();
   cameraControls.hidden = !following;
@@ -374,6 +389,7 @@ function showPlayers(players: Player[]) {
   }
   for (const entry of oldRows.values()) entry.remove();
   board?.setPlayers(actual, self);
+  retro.setPlayers(actual, self);
   updateRegionUI();
   atlas.setPlayers(currentPlayers, self, following);
   if (following) {
@@ -426,6 +442,8 @@ function leaveSession(preserveName = true) {
   self = '';
   retries = 0;
   persistGuest();
+  retro.setWorld(undefined);
+  retroFeedback.hidden = true;
   showPlayers([]);
   board?.destroy();
   board = undefined;
@@ -515,6 +533,7 @@ function connect() {
           previousMap.genesis?.width !== map.genesis?.width || previousMap.genesis?.height !== map.genesis?.height ||
           JSON.stringify(previousMap.infinite) !== JSON.stringify(map.infinite) ||
           JSON.stringify(previousMap.gateways) !== JSON.stringify(map.gateways)) {
+        retro.setWorld(map);
         board?.destroy();
         regions.clear();
         gameCanvas.setAttribute('aria-label', map.genesis ? 'Mapa světa: Gemma Village a okolí' : 'Mapa Gemma Village');
@@ -641,7 +660,7 @@ function step(direction: LocalDirection, pulse = false) {
   // Do not accelerate by alternating devices or holding several keys.
   const now = performance.now();
   if (now - lastMove < (pulse ? 150 : 135)) return;
-  const position = steps[direction];
+  const position = steps[retro.move(direction)];
   if (send({ type: 'move', dx: position.x, dy: position.y })) {
     if (following) setFollowing('');
     lastMove = now;
@@ -661,9 +680,15 @@ function stopMoving() {
   heldKeys.clear();
   gameMode.stopJoystick();
 }
+function stopForOverlay() {
+  stopMoving();
+  retro.suspend();
+}
 window.addEventListener('blur', stopMoving);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopMoving(); });
 window.addEventListener('keydown', event => {
+  if (event.defaultPrevented) return;
+  if (retro.beforeKey(event, gameMode.active())) { event.preventDefault(); return; }
   const direction = keys[event.code];
   const target = event.target as HTMLElement | null;
   if (!direction || state !== 'online' || gameMode.blocksMove() || gameMode.hasPointer() ||
@@ -716,7 +741,7 @@ mountProfile({
       retry();
     }
   },
-  stop: stopMoving,
+  stop: stopForOverlay,
 });
 
 if (savedAccountMode()) {

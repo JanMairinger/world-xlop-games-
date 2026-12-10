@@ -1,0 +1,98 @@
+[
+  {
+    "viewport": [
+      844,
+      390
+    ],
+    "mode": "2D",
+    "elapsed_s": 4.92,
+    "rendered_per_s": 58.6,
+    "frame_median_ms": 16.7,
+    "frame_p95_ms": 21.7,
+    "tab_main_thread_task_pct": 9.8,
+    "js_heap_mib": 7.28,
+    "buffer_and_draws": [
+      844,
+      390,
+      null,
+      null
+    ],
+    "ws_moves": 24,
+    "ws_ack_median_ms": 17.8,
+    "ws_ack_p95_ms": 68.1,
+    "api_cpu_s": 0.18,
+    "api_rss_mib": 50.1
+  },
+  {
+    "viewport": [
+      844,
+      390
+    ],
+    "mode": "3D low",
+    "elapsed_s": 4.37,
+    "rendered_per_s": 22.4,
+    "frame_median_ms": 33.4,
+    "frame_p95_ms": 84.1,
+    "tab_main_thread_task_pct": 9.5,
+    "js_heap_mib": 6.53,
+    "buffer_and_draws": [
+      640,
+      296,
+      "2",
+      "7938"
+    ],
+    "ws_moves": 24,
+    "ws_ack_median_ms": 12.0,
+    "ws_ack_p95_ms": 28.3,
+    "api_cpu_s": 0.11,
+    "api_rss_mib": 50.6
+  },
+  {
+    "viewport": [
+      1280,
+      720
+    ],
+    "mode": "2D",
+    "elapsed_s": 5.48,
+    "rendered_per_s": 48.5,
+    "frame_median_ms": 16.7,
+    "frame_p95_ms": 21.1,
+    "tab_main_thread_task_pct": 27.2,
+    "js_heap_mib": 7.17,
+    "buffer_and_draws": [
+      1280,
+      720,
+      null,
+      null
+    ],
+    "ws_moves": 24,
+    "ws_ack_median_ms": 17.2,
+    "ws_ack_p95_ms": 25.3,
+    "api_cpu_s": 0.09,
+    "api_rss_mib": 50.7
+  },
+  {
+    "viewport": [
+      1280,
+      720
+    ],
+    "mode": "3D normal",
+    "elapsed_s": 4.23,
+    "rendered_per_s": 38.8,
+    "frame_median_ms": 16.7,
+    "frame_p95_ms": 82.0,
+    "tab_main_thread_task_pct": 4.6,
+    "js_heap_mib": 6.38,
+    "buffer_and_draws": [
+      960,
+      540,
+      "2",
+      "7938"
+    ],
+    "ws_moves": 24,
+    "ws_ack_median_ms": 13.1,
+    "ws_ack_p95_ms": 25.5,
+    "api_cpu_s": 0.12,
+    "api_rss_mib": 50.7
+  }
+]
