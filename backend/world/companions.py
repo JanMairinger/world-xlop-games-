@@ -28,6 +28,7 @@ CLOSE_LEASE = 4403
 CLOSE_RETRY = 1013
 BRIDGE_V2 = "xlop.bridge.v2"
 BRIDGE_V3 = "xlop.bridge.v3"
+CIVILIZATION_IDEAS = "xlop.civilization-ideas.v1"
 AUTH_REFRESH = 15
 MAX_ACTIONS = 12
 ACTION_WINDOW = 60.0
@@ -552,7 +553,10 @@ class CompanionService:
                 await ws.accept(subprotocol=BRIDGE_V3 if v3 else BRIDGE_V2 if enhanced else None)
                 accepted = True
                 if enhanced:
-                    await self.imagination.connected(actor, current.wake if v3 else None)
+                    await self.imagination.connected(
+                        actor, current.wake if v3 else None,
+                        civilization_ideas=v3 and CIVILIZATION_IDEAS in protocols,
+                    )
             if v3:
                 close_code = await self._run_life(ws, current, token_hash)
                 return

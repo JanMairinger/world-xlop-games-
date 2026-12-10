@@ -7,13 +7,14 @@ const chronicledActions: Record<string, string> = {
 type Role = 'human' | 'ai';
 type ActorRole = 'companion' | 'director' | 'mayor';
 type Actor = { id: string; name: string; role: ActorRole; ready: boolean; owned: boolean };
-type Settings = { share: boolean; remember: boolean; canReview: boolean };
+type Settings = { share: boolean; remember: boolean; canReview: boolean; civilizationIdeas?: boolean };
 type Message = { id: string; role: Role; text: string; at: string; actorId?: string };
 type Category = 'rumour' | 'legend' | 'dream' | 'event';
 type Lore = {
   id: string; actorId: string; actorName: string; category: Category; title: string; text: string;
   status: 'pending' | 'approved' | 'rejected'; at: string; reactions: number;
   source?: 'autonomous' | 'requested';
+  civilization?: { regionId: string; kind: 'settlement' | 'object' };
 };
 const categories: Record<Category, string> = {
   rumour: 'Fáma', legend: 'Legenda', dream: 'Sen', event: 'Návrh události',
@@ -49,6 +50,8 @@ function errorText(error: unknown) {
     if (error.status === 403) return 'Chybí souhlas nebo oprávnění k této akci.';
     if (error.status === 404) return 'Tato postava, záznam nebo funkce už nejsou dostupné.';
     if (error.code === 'actor_not_ready') return 'Tato AI je offline.';
+    if (error.code === 'civilization_bridge_required') return 'Pro návrhy osad a předmětů aktualizuj AI Bridge a znovu ho připoj.';
+    if (error.code === 'civilization_settlement_required') return 'Nejdřív dojdi se svou postavou do kraje s osadou v novém pomezí.';
     if (error.code === 'duplicate_address') return 'Stejnou otázku už AI dostala. Počkej chvíli nebo ji napiš jinak.';
     if (error.status === 409) return 'AI ještě odpovídá, není dostupná nebo se záznam už změnil. Zkus obnovit.';
     if (error.status === 422) return 'Zkontroluj text a vybranou postavu.';
@@ -109,6 +112,10 @@ export function mountImagination(stopMoving: () => void) {
     button('open-ai-settings').hidden = !!settings?.share;
     message.disabled = !canSpeak;
     button('dialogue-send').disabled = !canSpeak;
+    const isIdea = ['settlement_idea', 'object_idea'].includes(select('lore-topic').value);
+    if (isIdea) select('lore-category').value = 'dream';
+    select('lore-category').disabled = isIdea || writing;
+    $('civilization-idea-hint').hidden = !isIdea;
     button('lore-request').disabled = writing || !actors.some(a => a.ready && a.id === select('lore-actor').value);
     button('memory-save').disabled = writing || !settings;
     button('memory-delete').disabled = writing || !settings || !hasMemory;
@@ -124,6 +131,12 @@ export function mountImagination(stopMoving: () => void) {
   function presentSettings() {
     for (const id of ['dialogue-controls', 'memory-controls', 'worldbook-create']) $(id).hidden = !settings;
     for (const id of ['dialogue-guest', 'memory-guest', 'worldbook-guest']) $(id).hidden = !!settings;
+    const topics = select('lore-topic');
+    const supportsIdeas = settings?.civilizationIdeas === true;
+    if (!supportsIdeas && ['settlement_idea', 'object_idea'].includes(topics.value)) topics.value = 'village';
+    for (const choice of topics.querySelectorAll<HTMLOptionElement>('[data-civilization-idea]')) {
+      choice.hidden = choice.disabled = !supportsIdeas;
+    }
     control('dialogue-sharing').checked = settings?.share ?? false;
     control('memory-remember').checked = settings?.remember ?? false;
     updateForm();
@@ -210,7 +223,9 @@ export function mountImagination(stopMoving: () => void) {
     label.textContent = statuses[entry.status] ?? 'Neověřený návrh';
     byline.className = 'worldbook-ai';
     byline.textContent = 'AI · ' + (entry.actorName || 'Společník');
-    meta.append(label, document.createTextNode(categories[entry.category] ?? 'Fikce'), byline);
+    const concept = entry.civilization?.kind === 'settlement' ? 'Nápad na osadu'
+      : entry.civilization?.kind === 'object' ? 'Nápad na předmět' : null;
+    meta.append(label, document.createTextNode(concept ?? categories[entry.category] ?? 'Fikce'), byline);
     if (entry.source === 'autonomous') {
       const source = document.createElement('span');
       source.textContent = 'Z vlastní iniciativy';
@@ -221,6 +236,12 @@ export function mountImagination(stopMoving: () => void) {
     text.className = 'worldbook-text';
     text.textContent = entry.text;
     item.append(meta, title, text);
+    if (concept) {
+      const note = document.createElement('p');
+      note.className = 'profile-note';
+      note.textContent = 'Fikce. Ani schválení nemění mapu nebo inventář.';
+      item.append(note);
+    }
     const footer = document.createElement('div');
     footer.className = 'profile-buttons';
     function action(text: string, id: string, operation: () => Promise<unknown>) {
@@ -410,6 +431,7 @@ export function mountImagination(stopMoving: () => void) {
     await loadMemory(g);
     if (valid(g)) note('Paměť tohoto světa byla smazána.');
   }));
+  select('lore-topic').addEventListener('change', updateForm);
   document.querySelector('#worldbook-form')!.addEventListener('submit', event => {
     event.preventDefault();
     if (button('lore-request').disabled) return;

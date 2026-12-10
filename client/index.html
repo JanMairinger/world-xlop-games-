@@ -289,9 +289,12 @@
               </select></label>
               <label>Inspirace<select data-testid="lore-topic">
                 <option value="village">Gemma Village</option><option value="lyria">Lyria</option><option value="aethel">Aethel</option><option value="krome">Kromé</option>
+                <option value="settlement_idea" data-civilization-idea hidden disabled>Nápad na osadu</option>
+                <option value="object_idea" data-civilization-idea hidden disabled>Nápad na předmět</option>
               </select></label>
             </div>
             <div class="profile-buttons"><button class="primary" data-testid="lore-request">Vyžádat návrh</button></div>
+            <p class="profile-note" data-testid="civilization-idea-hint" hidden>V nové osadě požádej AI o nápad. Zapíše se jen jako fikce, nezmění mapu ani inventář.</p>
           </form>
         </section>
         <button type="button" class="secondary" data-testid="worldbook-refresh">Obnovit záznamy</button>

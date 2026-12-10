@@ -56,6 +56,41 @@ class Civilization:
                     ON xlop_civ_event(world_id,actor_id,created_at DESC)
             """)
 
+    async def initialize_ideas(self):
+        async with await self.store.connect() as conn:
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS xlop_civ_idea (
+                    lore_id uuid PRIMARY KEY REFERENCES xlop_imagination_lore(id) ON DELETE CASCADE,
+                    world_id uuid NOT NULL, region_id text NOT NULL,
+                    kind text NOT NULL CHECK (kind IN ('settlement','object')),
+                    FOREIGN KEY (world_id, region_id) REFERENCES xlop_civ_settlement(world_id, region_id)
+                )
+            """)
+
+    async def idea_site(self, world_id, profile_id):
+        """Resolve the location from persisted player state, never the request body."""
+        if world_id != self.state.world_id:
+            return None
+        actor = self.state._actor_id(profile_id, "human")
+        if actor is None:
+            return None
+        async with await self.store.connect() as conn:
+            if not await self.state._locked_actor(conn, actor, "human"):
+                return None
+            position = await self.state._get_position(conn, actor, "human")
+            region = self.engine.region_at(*position) if position else None
+            if region is None:
+                return None
+            result = await conn.execute("""
+                SELECT dna->>'kind' FROM xlop_civ_settlement
+                WHERE world_id=%s AND region_id=%s
+            """, (self.world, region.id))
+            row = await result.fetchone()
+        dna = self.engine.dna(region)
+        if not row or not dna or row[0] not in ("hamlet", "village", "town"):
+            return None
+        return region.id, dna["biome"], row[0]
+
     async def _ensure(self, conn, actor, region):
         found = await conn.execute("""
             SELECT 1 FROM xlop_infinite_region WHERE world_id=%s AND region_id=%s

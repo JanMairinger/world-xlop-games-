@@ -30,6 +30,10 @@ MODEL_LIMIT = 32768
 CHAT_LIMIT = 140  # Parity with the server is tested in CI.
 BRIDGE_V2 = "xlop.bridge.v2"
 BRIDGE_V3 = "xlop.bridge.v3"
+CIVILIZATION_IDEAS = "xlop.civilization-ideas.v1"
+CIV_BIOMES = {"forest": "les", "meadow": "louka", "wetland": "mokřad", "mountain": "hory",
+              "desert": "poušť", "snow": "sníh", "mystic": "tajemný kraj"}
+CIV_SCALE = {"hamlet": "samota", "village": "vesnice", "town": "městečko"}
 GOAL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}", re.ASCII)
 LORE_TITLE_LIMIT = 60
 LORE_TEXT_LIMIT = 360
@@ -315,6 +319,16 @@ def _wire_packet(raw, version):
                 not isinstance(topic, str) or topic not in LORE_TOPICS):
             return None
         bounded.update(category=category, topic=topic)
+        if "civilization" in context:
+            idea = context["civilization"]
+            if (version != 3 or category != "dream" or topic != "village"
+                    or not isinstance(idea, dict) or set(idea) != {"kind", "biome", "scale"}
+                    or not all(isinstance(value, str) for value in idea.values())
+                    or idea["kind"] not in ("settlement", "object")
+                    or idea["biome"] not in CIV_BIOMES or idea["scale"] not in CIV_SCALE
+                    or "evolution" in context or "landmark" in context):
+                return None
+            bounded["civilization"] = idea
         if version == 3 and "landmark" in context:
             landmark = bounded_text(context["landmark"], 64)
             if landmark is None:
@@ -505,6 +519,15 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
             tokens = 144
         else:
             message += 'Vrať pouze JSON: {"title":"Mlžný kámen","text":"Kámen se rozezpíval přímo pod věží."}'
+        if idea := context.get("civilization"):
+            concept = ("nový přenosný předmět, který lze držet v ruce; ne postavu ani místo"
+                       if idea["kind"] == "object" else
+                       "osadu, kde žijí lidé nebo fantasy bytosti; ne jedinou budovu")
+            system = ("Jsi český autor nápadů do fantasy hry. Jen navrhuj. "
+                      "Netvrď, že už předmět nebo osada existuje.")
+            message = (f"Vymysli {concept}. Prostředí: {CIV_BIOMES[idea['biome']]}. "
+                       f"Velikost místa: {CIV_SCALE[idea['scale']]}. "
+                       'Vrať pouze JSON: title je krátký název; text popíše nápad jednou krátkou větou.')
     if provider == "ollama":
         endpoint = "/api/generate"
         payload = {
@@ -761,7 +784,7 @@ async def run(state, adapter, diagnostics=None, *, legacy=False):
             async with asyncio.timeout(seconds):
                 async with NoRedirectConnect(
                     uri, additional_headers={"Authorization": "Bearer " + state["token"]},
-                    subprotocols=None if legacy else [BRIDGE_V3, BRIDGE_V2],
+                    subprotocols=None if legacy else [BRIDGE_V3, BRIDGE_V2, CIVILIZATION_IDEAS],
                     proxy=None, compression=None, max_size=FRAME_LIMIT, max_queue=4,
                     open_timeout=10, close_timeout=2, ping_interval=15, ping_timeout=10, **options
                 ) as websocket:

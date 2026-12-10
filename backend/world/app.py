@@ -779,6 +779,9 @@ def create_app(
                     civilization = Civilization(infinite_state)
                     await civilization.initialize()
                 await imagination.initialize()
+                if civilization:
+                    await civilization.initialize_ideas()
+                imagination.civilization = civilization
                 await life.initialize(world, genesis_state)
 
                 companion.world_name = world.data["name"]
