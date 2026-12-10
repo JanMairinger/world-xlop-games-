@@ -33,6 +33,8 @@ class EvolutionBrowserAcceptance(unittest.TestCase):
                     human.wait_for_timeout(145)
                 human.keyboard.press("ArrowRight")
                 expect_pos(human, 64, 11)
+                expect(game(human)).to_have_attribute("data-gate-markers", re.compile(r"(?:^| )64,11:←(?: |$)"))
+                game(human).screenshot(path=OUT / "return-gate-evolution.png")
                 expect(human.get_by_test_id("genesis-hint")).to_have_text(
                     "Návrat · Brána mezi staršími kraji: X 64 / Y 11, krok doleva."
                 )

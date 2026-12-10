@@ -95,6 +95,9 @@ def exercise(browser, width):
         page.keyboard.press("ArrowLeft")
     expect(board).to_have_attribute("data-x", "-1")
     expect(board).to_have_attribute("data-region-id", "west")
+    expect(board).to_have_attribute("data-gate-markers", re.compile(r"(?:^| )-1,11:→(?: |$)"))
+    if width == 390 and (evidence := os.environ.get("WORLD_EVIDENCE_DIR")):
+        board.screenshot(path=str(Path(evidence) / "return-gate-mobile.png"))
     expect(title).to_have_text("Západní kraj")
     expect(page.get_by_test_id("genesis-hint")).to_have_text(
         "Návrat · Západní brána: X -1 / Y 11, krok doprava."

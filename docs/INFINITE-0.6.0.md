@@ -145,5 +145,6 @@ Jednorázový vzorek není příslibem zrychlení. Reprodukce:
 Na starší území se vrátíš ze sloupce **Nová poloha** výše opačným krokem:
 `(-1,11)` doprava, `(14,-1)` dolů, `(76,64)` nahoru nebo `(128,60)` doleva.
 Z oblasti Evolution se do Genesis vrátíš z `(64,11)` doleva na `(62,11)`.
+Přímo na herním políčku je kontrastní šipka; při přiblížení se ukáže také štítek **NÁVRAT** nebo **BRÁNA**.
 Přehled světa zobrazuje souřadnice a směr návratu a značí brány v už zobrazených
 oblastech. Atlas neukazuje trasu ani nepřesouvá hráče.

@@ -139,16 +139,21 @@ export function paintLandmark(c: Context, size: number, x: number, y: number, ki
   c.restore();
 }
 
-export function paintGateway(c: Context, size: number, x: number, y: number) {
-  const left = x * size, top = y * size;
+export function paintGateway(c: Context, size: number, returning: boolean) {
   c.save();
-  c.translate(left, top); c.scale(size / 24, size / 24);
-  rect(c, '#312a43', 4, 2, 16, 20);
-  rect(c, '#8a76aa', 6, 3, 12, 18);
-  rect(c, '#423f68', 8, 5, 9, 14);
-  rect(c, '#d3b9fb', 11, 9, 4, 2);
-  rect(c, '#f2dfff', 14, 10, 2, 4);
-  rect(c, '#d3b9fb', 11, 13, 4, 2);
+  c.scale(size / 24, size / 24);
+  const rim = returning ? '#ffdb91' : '#ddbbff';
+  // Squared outline leaves the terrain edge visible; the pixel arrow is
+  // painted facing east and rotated to the server's actual movement edge.
+  rect(c, '#211c32', 1, 1, 22, 22);
+  rect(c, rim, 2, 2, 20, 20);
+  rect(c, returning ? '#453526' : '#46365e', 4, 4, 16, 16);
+  rect(c, '#151625', 7, 9, 10, 6);
+  rect(c, rim, 6, 11, 12, 2);
+  rect(c, rim, 13, 7, 2, 2);
+  rect(c, rim, 15, 9, 2, 2);
+  rect(c, rim, 15, 13, 2, 2);
+  rect(c, rim, 13, 15, 2, 2);
   c.restore();
 }
 
