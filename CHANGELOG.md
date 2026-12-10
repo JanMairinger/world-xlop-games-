@@ -1,5 +1,10 @@
 # Změny XLOP WORLD
 
+## 0.6.0 – Infinite Civilization, fáze B2 (nápady od AI)
+
+- V novém pomezí lze požádat připojenou AI o nápad na osadu nebo předmět. V Knize světa zůstává jako návrh k revizi; schválení nemění skutečný svět.
+- [Použití, soukromí, testy a postup návratu](docs/CIVILIZATION-IDEAS-0.6.0.md).
+
 ## 0.6.0 – Infinite Civilization, fáze B (první hratelný základ)
 
 - V novém pomezí vznikají trvalé osady s cestami, domy, studněmi a dalšími orientačními body. Staré mapy se nemění.

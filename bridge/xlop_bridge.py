@@ -30,6 +30,10 @@ MODEL_LIMIT = 32768
 CHAT_LIMIT = 140  # Parity with the server is tested in CI.
 BRIDGE_V2 = "xlop.bridge.v2"
 BRIDGE_V3 = "xlop.bridge.v3"
+CIVILIZATION_IDEAS = "xlop.civilization-ideas.v1"
+CIV_BIOMES = {"forest": "les", "meadow": "louka", "wetland": "mokřad", "mountain": "hory",
+              "desert": "poušť", "snow": "sníh", "mystic": "tajemný kraj"}
+CIV_SCALE = {"hamlet": "samota", "village": "vesnice", "town": "městečko"}
 GOAL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}", re.ASCII)
 LORE_TITLE_LIMIT = 60
 LORE_TEXT_LIMIT = 360
@@ -66,7 +70,7 @@ FOCUSED_PROMPTS = {
 }
 
 
-def action_schema(exits, focus=None, *, category=None, choices=(), evolution=False):
+def action_schema(exits, focus=None, *, category=None, choices=(), evolution=False, civilization=False):
     """Fixed action shapes; each move matches one offered exit exactly."""
     def shape(kind, **fields):
         return {
@@ -87,8 +91,10 @@ def action_schema(exits, focus=None, *, category=None, choices=(), evolution=Fal
         # category, so small models need not regenerate protocol metadata.
         properties = {
             "title": {"type": "string", "minLength": 1, "maxLength": 36},
-            "text": {"type": "string", "minLength": 1, "maxLength": 96},
+            "text": {"type": "string", "minLength": 1, "maxLength": 180 if civilization else 96},
         }
+        if civilization:
+            properties["text"]["pattern"] = r"^[^.!?]{8,140}[.!?]$"
         basic = {"type": "object", "additionalProperties": False, "required": ["title", "text"],
                  "properties": properties}
         if evolution:
@@ -315,6 +321,16 @@ def _wire_packet(raw, version):
                 not isinstance(topic, str) or topic not in LORE_TOPICS):
             return None
         bounded.update(category=category, topic=topic)
+        if "civilization" in context:
+            idea = context["civilization"]
+            if (version != 3 or category != "dream" or topic != "village"
+                    or not isinstance(idea, dict) or set(idea) != {"kind", "biome", "scale"}
+                    or not all(isinstance(value, str) for value in idea.values())
+                    or idea["kind"] not in ("settlement", "object")
+                    or idea["biome"] not in CIV_BIOMES or idea["scale"] not in CIV_SCALE
+                    or "evolution" in context or "landmark" in context):
+                return None
+            bounded["civilization"] = idea
         if version == 3 and "landmark" in context:
             landmark = bounded_text(context["landmark"], 64)
             if landmark is None:
@@ -401,6 +417,9 @@ def _decision(raw, context):
         category = obj["category"]
         title = bounded_text(obj["title"], LORE_TITLE_LIMIT)
         value = bounded_text(obj["text"], LORE_TEXT_LIMIT)
+        if context.get("civilization") and not (title and len(title) <= 36 and value
+                                                and len(value) <= 180 and value.endswith((".", "!", "?"))):
+            return IDLE.copy(), "invalid_lore"
         if isinstance(category, str) and category in LORE_CATEGORIES and category == context.get("category") and title and value:
             action = {"type": "lore", "category": category, "title": title, "text": value}
             if evolution and (suggestion := _evolution_suggestion(obj.get("evolution"))):
@@ -505,6 +524,17 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
             tokens = 144
         else:
             message += 'Vrať pouze JSON: {"title":"Mlžný kámen","text":"Kámen se rozezpíval přímo pod věží."}'
+        if idea := context.get("civilization"):
+            concept, example = (
+                ("Přenosný kouzelný předmět", '{"title":"Tichý kompas","text":"Ukazoval by cestu mlhou."}')
+                if idea["kind"] == "object" else
+                ("Obydlená fantasy osada", '{"title":"Tichý brod","text":"Lidé by bydleli pod vrbami."}')
+            )
+            system = ("Píšeš česky. Vrať pouze JSON. Vymysli vlastní jméno (dvě slova) a jednu větu "
+                      "o 4 až 8 slovech zakončenou tečkou. Nápad je fikce.")
+            message = (f"{concept}. Krajina: {CIV_BIOMES[idea['biome']]}. "
+                       f"Velikost místa: {CIV_SCALE[idea['scale']]}. Jiný námět než příklad: {example}")
+            tokens = 160
     if provider == "ollama":
         endpoint = "/api/generate"
         payload = {
@@ -513,8 +543,9 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
             "prompt": message,
             "stream": False,
             "format": action_schema(context.get("exits", []), focus, category=context.get("category"),
-                                    choices=choices, evolution=evolution),
-            "options": {"num_predict": tokens, "temperature": 0.3},
+                                    choices=choices, evolution=evolution,
+                                    civilization=bool(context.get("civilization"))),
+            "options": {"num_predict": tokens, "temperature": 0.1 if context.get("civilization") else 0.3},
         }
     else:
         endpoint = "/v1/chat/completions"
@@ -557,8 +588,10 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
             if (not isinstance(story, dict)
                     or (set(story) != fields and not (evolution and set(story) == fields | {"evolution"}))):
                 raise ValueError
-            title, value = bounded_text(story["title"], 36), bounded_text(story["text"], 96)
-            if not title or not value:
+            civilization = bool(context.get("civilization"))
+            title = bounded_text(story["title"], 36)
+            value = bounded_text(story["text"], 180 if civilization else 96)
+            if not title or not value or (civilization and not value.endswith((".", "!", "?"))):
                 raise ValueError
         except (ValueError, RecursionError, UnicodeError):
             return result(IDLE.copy(), "invalid_lore")
@@ -761,7 +794,7 @@ async def run(state, adapter, diagnostics=None, *, legacy=False):
             async with asyncio.timeout(seconds):
                 async with NoRedirectConnect(
                     uri, additional_headers={"Authorization": "Bearer " + state["token"]},
-                    subprotocols=None if legacy else [BRIDGE_V3, BRIDGE_V2],
+                    subprotocols=None if legacy else [BRIDGE_V3, BRIDGE_V2, CIVILIZATION_IDEAS],
                     proxy=None, compression=None, max_size=FRAME_LIMIT, max_queue=4,
                     open_timeout=10, close_timeout=2, ping_interval=15, ping_timeout=10, **options
                 ) as websocket:

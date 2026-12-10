@@ -114,7 +114,9 @@ jobs:
         env:
           WORLD_URL: http://127.0.0.1:4173
           WORLD_EVIDENCE_DIR: e2e/artifacts
-        run: python client/tests/civilization_ui.py
+        run: |
+          python client/tests/civilization_ui.py
+          python client/tests/civilization_ideas_ui.py
       - name: Capture local stack logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 120 > compose-test.log

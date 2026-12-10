@@ -19,6 +19,7 @@ from .identity import SafeIdentityRoute
 
 CATEGORIES = frozenset({"rumour", "legend", "dream", "event"})
 TOPICS = frozenset({"village", "lyria", "aethel", "krome"})
+CIV_TOPICS = {"settlement_idea": "settlement", "object_idea": "object"}
 DIALOGUE_LIMIT = 140
 HISTORY_LIMIT = 5
 RECENT_LIMIT = 12
@@ -140,6 +141,7 @@ class Job:
     expires: float
     context: dict
     line: Line | None = None
+    civilization_region: str | None = None
 
 
 SCHEMA = (
@@ -222,6 +224,8 @@ class Imagination:
         self.mayor = _single_config("XLOP_MAYOR_ACTOR_ID")
         self.lock = asyncio.Lock()
         self.online: dict[str, dict] = {}
+        self.civilization = None
+        self.civilization_bridges: set[str] = set()
         self.wakes: dict[str, asyncio.Event] = {}
         self.outcomes: OrderedDict[tuple[str, str, str], tuple[str, float]] = OrderedDict()
         self.waiting: dict[tuple[str, str], Job] = {}
@@ -296,11 +300,15 @@ class Imagination:
         """, (world_id, profile_id))
         return row or (False, False)
 
+    def _public_state(self, profile_id, share, remember):
+        return {"share": share, "remember": remember, "canReview": profile_id in self.admins,
+                **({"civilizationIdeas": True} if self.civilization is not None else {})}
+
     async def state(self, request: Request):
         profile = await self._profile(request)
         async with await self.store.connect() as conn:
             share, remember = await self._consent(conn, profile["worldId"], profile["id"])
-        return {"share": share, "remember": remember, "canReview": profile["id"] in self.admins}
+        return self._public_state(profile["id"], share, remember)
 
     def _forget_dialogue(self, world_id, profile_id):
         for key in list(self.recent):
@@ -336,7 +344,7 @@ class Imagination:
                     await self._delete_memory(conn, world_id, profile_id)
             if not next_share or (remember and not next_remember):
                 self._forget_dialogue(world_id, profile_id)
-        return {"share": next_share, "remember": next_remember, "canReview": profile_id in self.admins}
+        return self._public_state(profile_id, next_share, next_remember)
 
     async def _delete_memory(self, conn, world_id, profile_id):
         await conn.execute("""
@@ -375,11 +383,15 @@ class Imagination:
                 return "director"
         return "companion"
 
-    async def connected(self, actor, wake=None):
+    async def connected(self, actor, wake=None, *, civilization_ideas=False):
         if actor.get("kind") != "ai" or actor.get("worldId") != self.identity.world_id:
             return
         async with self.lock:
             self.online[actor["id"]] = dict(actor)
+            if civilization_ideas:
+                self.civilization_bridges.add(actor["id"])
+            else:
+                self.civilization_bridges.discard(actor["id"])
             if wake is not None:
                 self.wakes[actor["id"]] = wake
 
@@ -404,6 +416,7 @@ class Imagination:
         async with self.lock:
             actor_id = actor["id"]
             self.online.pop(actor_id, None)
+            self.civilization_bridges.discard(actor_id)
             self.wakes.pop(actor_id, None)
             self._outcome(self.inflight.pop(actor_id, None), "offline")
             for mode in ("dialogue", "lore"):
@@ -545,10 +558,12 @@ class Imagination:
         body = await self._body(request)
         if (body.keys() != {"actorId", "category", "topic"}
             or not isinstance(body["category"], str) or body["category"] not in CATEGORIES
-            or not isinstance(body["topic"], str) or body["topic"] not in TOPICS):
+            or not isinstance(body["topic"], str) or body["topic"] not in TOPICS | CIV_TOPICS.keys()):
             raise HTTPException(422, "invalid_lore_request")
         actor_id = _required_id(body["actorId"])
         world, profile = p["worldId"], p["id"]
+        idea = CIV_TOPICS.get(body["topic"])
+        context = {"category": body["category"], "topic": body["topic"]}
         async with self.lock:
             now = time.monotonic()
             self._prune(now)
@@ -557,6 +572,20 @@ class Imagination:
                 not (profile in self.admins and self._role(actor_id, actor["ownerId"]) in {"director", "mayor"})):
                 raise HTTPException(403, "lore_actor_forbidden")
             self._slot(actor_id, "lore")
+            region_id = None
+            if idea:
+                if context["category"] != "dream":
+                    raise HTTPException(422, "invalid_lore_request")
+                if self.civilization is None:
+                    raise HTTPException(404, "civilization_not_available")
+                if actor_id not in self.civilization_bridges:
+                    raise HTTPException(409, "civilization_bridge_required")
+                site = await self.civilization.idea_site(world, profile)
+                if site is None:
+                    raise HTTPException(409, "civilization_settlement_required")
+                region_id, biome, scale = site
+                context = {"category": "dream", "topic": "village",
+                           "civilization": {"kind": idea, "biome": biome, "scale": scale}}
             async with await self.store.connect() as conn:
                 total, daily = await self._one(conn, """
                     SELECT COUNT(*), COUNT(*) FILTER (WHERE requested_by=%s AND at > now()-interval '1 day')
@@ -569,7 +598,7 @@ class Imagination:
             self._charge(world, profile, "lore", 1, 30, now)
             self._charge(world, "", "lore_world", 12, 60, now)
             job = Job(str(uuid.uuid4()), "lore", profile, actor_id, world, now + QUEUE_SECONDS,
-                      {"category": body["category"], "topic": body["topic"]})
+                      context, civilization_region=region_id)
             self.waiting[actor_id, "lore"] = job
             self._notify(actor_id)
         return {"id": job.id, "pending": True}
@@ -709,6 +738,11 @@ class Imagination:
             """, (job.id, job.world_id, job.actor_id, job.profile_id, actor_name,
                   job.context["category"], job.context["topic"], title, text,
                   "autonomous" if on_insert else "requested"))
+            if row and job.civilization_region is not None:
+                await conn.execute("""
+                    INSERT INTO xlop_civ_idea (lore_id, world_id, region_id, kind)
+                    VALUES (%s,%s,%s,%s)
+                """, (job.id, job.world_id, job.civilization_region, job.context["civilization"]["kind"]))
             if row and on_insert:
                 await on_insert(conn)
         return "applied" if row else "rejected"
@@ -729,10 +763,18 @@ class Imagination:
                 ORDER BY CASE l.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
                          l.at DESC,l.id DESC LIMIT %s
             """, (world, p_id in self.admins, p_id, LORE_LIMIT))
+            ideas = {}
+            if self.civilization is not None and rows:
+                details = await self._all(conn, """
+                    SELECT lore_id, region_id, kind FROM xlop_civ_idea
+                    WHERE world_id=%s AND lore_id=ANY(%s)
+                """, (world, [r[0] for r in rows]))
+                ideas = {r[0]: {"regionId": r[1], "kind": r[2]} for r in details}
         return {"entries": [
             {"id": str(r[0]), "actorId": str(r[1]), "actorName": r[2], "category": r[3], "title": r[4],
              "text": r[5], "status": r[6], "at": r[7].isoformat(), "topic": r[8], "reactions": r[9],
-             "provenance": r[10], "version": r[11], "worldId": world, "source": r[12]}
+             "provenance": r[10], "version": r[11], "worldId": world, "source": r[12],
+             **({"civilization": ideas[r[0]]} if r[0] in ideas else {})}
             for r in rows
         ]}
 
