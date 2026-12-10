@@ -5,6 +5,20 @@ from pathlib import Path
 from typing import Any
 
 WALKABLE = frozenset(".=")
+# Source centers are known walkable on the pinned legacy maps. The gap is
+# intentional: no legacy tile, region boundary or saved coordinate is moved.
+INFINITE_GATEWAYS = (
+    (6, 11, -1, 0, -1, 11),
+    (14, 1, 0, -1, 14, -1),
+    (76, 60, 0, 1, 76, 64),
+    (124, 60, 1, 0, 128, 60),
+)
+_INFINITE_EDGES = {(x, y, dx, dy): (tx, ty) for x, y, dx, dy, tx, ty in INFINITE_GATEWAYS}
+_INFINITE_EDGES.update({(tx, ty, -dx, -dy): (x, y) for x, y, dx, dy, tx, ty in INFINITE_GATEWAYS})
+
+
+def core_coordinate(x: int, y: int) -> bool:
+    return 0 <= x < 128 and 0 <= y < 64
 DEFAULT_WORLD_PATH = Path(__file__).resolve().parents[2] / "shared" / "world.json"
 
 
@@ -18,12 +32,15 @@ class WorldMap:
 
     genesis: Any = None
     evolution: Any = None
+    infinite: Any = None
 
     @property
     def id(self) -> str:
         return self.data["id"]
 
     def passable(self, x: int, y: int) -> bool:
+        if self.infinite is not None and not core_coordinate(x, y):
+            return self.infinite.passable(x, y)
         if 0 <= x < self.width and 0 <= y < self.height:
             return self.tiles[y][x] in WALKABLE
         if self.evolution is not None and x >= 64:
@@ -35,7 +52,12 @@ class WorldMap:
             raise ValueError("Evolution requires the original Genesis terrain")
         return replace(self, evolution=engine)
 
-    def target(self, x, y, dx, dy, *, evolve=True):
+    def with_infinite(self, engine):
+        if self.evolution is None:
+            raise ValueError("Infinite Genesis requires preserved Evolution")
+        return replace(self, infinite=engine)
+
+    def target(self, x, y, dx, dy, *, evolve=True, infinite=False):
         # The immutable 0.4 boundary tile at x=63 is not redrawn or walked on.
         # The gateway is an explicit reversible edge in the movement graph.
         if self.evolution is not None and evolve and y == 11 and dy == 0:
@@ -43,7 +65,17 @@ class WorldMap:
                 return 64, 11
             if x == 64 and dx == -1:
                 return 62, 11
-        return x + dx, y + dy
+        next_x, next_y = x + dx, y + dy
+        if self.infinite is not None:
+            if infinite:
+                edge = _INFINITE_EDGES.get((x, y, dx, dy))
+                if edge is not None:
+                    return edge
+            was_core = core_coordinate(x, y)
+            in_core = core_coordinate(next_x, next_y)
+            if (not infinite and not in_core) or (infinite and was_core != in_core):
+                return x, y  # Explicit gateways are the only boundary transitions.
+        return next_x, next_y
 
     def with_genesis(self, engine):
         from .genesis import GATE_Y, HEIGHT, VILLAGE_WIDTH
@@ -55,7 +87,7 @@ class WorldMap:
         rows[GATE_Y] = rows[GATE_Y][:-1] + "="
         return replace(self, tiles=tuple(rows), genesis=engine)
 
-    def payload(self, expanded: bool, evolve: bool = False):
+    def payload(self, expanded: bool, evolve: bool = False, infinite: bool = False):
         if not expanded or self.genesis is None:
             return self.data
         from .genesis import WIDTH, HEIGHT
@@ -64,6 +96,10 @@ class WorldMap:
             from .evolution import WIDTH as EVO_WIDTH, HEIGHT as EVO_HEIGHT
             WIDTH, HEIGHT = EVO_WIDTH, EVO_HEIGHT
             extra = {"evolution": True, "gateway": {"x": 62, "y": 11}}
+        if infinite and self.infinite:
+            extra |= {"infinite": self.infinite.bounds,
+                      "gateways": [dict(zip(("x", "y", "dx", "dy", "toX", "toY"), edge))
+                                   for edge in INFINITE_GATEWAYS]}
         return self.data | {"tiles": list(self.tiles), "genesis": {"width": WIDTH, "height": HEIGHT}} | extra
 
 

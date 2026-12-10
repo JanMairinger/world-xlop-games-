@@ -1,4 +1,4 @@
-import { biomeLabels, type Biome, type OverviewRegion, type Player, type Point, type World } from './protocol';
+import { biomeLabels, mapBounds, overviewFits, type Biome, type OverviewRegion, type Player, type Point, type World } from './protocol';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const colors: Record<Biome, string> = {
@@ -25,16 +25,15 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
   let zoom = 1, center: Point = { x: 0, y: 0 };
   let drag: { pointer: number; x: number; y: number } | undefined;
 
-  const bounds = () => ({ width: world?.genesis?.width ?? world?.width ?? 1,
-    height: world?.genesis?.height ?? world?.height ?? 1 });
+  const bounds = () => mapBounds(world);
   const ai = () => players.find(p => p.kind === 'ai' && p.id === followed)
     ?? players.find(p => p.kind === 'ai' && (p.role === 'mayor' || /gemma/i.test(p.nickname)))
     ?? players.find(p => p.kind === 'ai');
   function render() {
     if (!world || !dialog.open) return;
-    const { width, height } = bounds(), w = width / zoom, h = height / zoom;
-    const x = Math.max(0, Math.min(width - w, center.x - w / 2));
-    const y = Math.max(0, Math.min(height - h, center.y - h / 2));
+    const { width, height, minX, minY } = bounds(), w = width / zoom, h = height / zoom;
+    const x = Math.max(minX, Math.min(minX + width - w, center.x - w / 2));
+    const y = Math.max(minY, Math.min(minY + height - h, center.y - h / 2));
     map.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
     map.dataset.zoom = String(zoom);
     const tiles = [{ id: 'village', x: 0, y: 0, width: world.width,
@@ -54,7 +53,7 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
     }
     for (const p of players) {
       if (p.id !== self && p.kind !== 'ai') continue;
-      if (p.x < 0 || p.y < 0 || p.x >= width || p.y >= height) continue;
+      if (p.x < minX || p.y < minY || p.x >= minX + width || p.y >= minY + height) continue;
       const marker = svg('circle', { cx: p.x + .5, cy: p.y + .5, r: 1.15,
         fill: p.id === self ? '#ffdb91' : '#9af7df', class: 'overview-marker',
         'data-kind': p.id === self ? 'self' : 'ai' });
@@ -69,8 +68,8 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
     follow.textContent = actor ? `Sledovat: ${actor.nickname}` : '';
   }
   function fit() {
-    const { width, height } = bounds();
-    zoom = 1; center = { x: width / 2, y: height / 2 }; render();
+    const { width, height, minX, minY } = bounds();
+    zoom = 1; center = { x: minX + width / 2, y: minY + height / 2 }; render();
   }
   function adjust(by: number) {
     if (zoom === 1 && by > 1) {
@@ -81,9 +80,9 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
     render();
   }
   function move(dx: number, dy: number) {
-    const { width, height } = bounds();
-    center.x = Math.min(width, Math.max(0, center.x + dx));
-    center.y = Math.min(height, Math.max(0, center.y + dy));
+    const { width, height, minX, minY } = bounds();
+    center.x = Math.min(minX + width, Math.max(minX, center.x + dx));
+    center.y = Math.min(minY + height, Math.max(minY, center.y + dy));
     render();
   }
   openButton.addEventListener('click', () => {
@@ -126,9 +125,7 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
       fit();
     },
     setRegions(next: OverviewRegion[]) {
-      const { width, height } = bounds();
-      regions = next.filter(r => (r.x >= (world?.width ?? 0) || r.y >= (world?.height ?? 0))
-        && r.x + r.width <= width && r.y + r.height <= height);
+      regions = world ? next.filter(r => overviewFits(r, world!)) : [];
       render();
     },
     setPlayers(next: Player[], own: string, following: string) {

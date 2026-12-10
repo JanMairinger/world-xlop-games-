@@ -158,14 +158,18 @@ function updateRegionUI() {
   const inside = !!(map?.genesis && state === 'online' && who);
   regionLocation.hidden = !inside;
   const region = who && inside ? regionAt(who) : undefined;
-  const inVillage = who && map && who.x < map.width && who.y < map.height;
+  const inVillage = who && map && who.x >= 0 && who.y >= 0 && who.x < map.width && who.y < map.height;
   const label = !inside ? '' : inVillage ? map?.name ?? 'Gemma Village' :
     region?.name ?? (region?.discovered ? (region.biome ? biomeLabels[region.biome] : 'Objevená oblast bez názvu') : 'Neprozkoumaná oblast');
   if (regionLocation.textContent !== label) regionLocation.textContent = label;
   gameCanvas.dataset.regionId = region?.regionId ?? region?.id ?? '';
   const editable = inside && !following && account && region?.discovered && !region.name
     ? (region.regionId ?? region.id) : '';
-  if (map?.gateway) {
+  const exit = who && map?.gateways?.find(g => Math.abs(g.x - who.x) + Math.abs(g.y - who.y) <= 5);
+  if (exit) {
+    const direction = exit.dx === 1 ? 'na východ' : exit.dx === -1 ? 'na západ' : exit.dy === 1 ? 'na jih' : 'na sever';
+    genesisHint.textContent = `Průchod na souřadnicích X ${exit.x} / Y ${exit.y}. Udělej krok ${direction}.`;
+  } else if (map?.gateway) {
     genesisHint.textContent = inVillage ? 'Brána z vesnice je na východě (X 29 / Y 11).'
       : `Průchod do nových krajů: X ${map.gateway.x} / Y ${map.gateway.y}. Jdi na východ.`;
   } else genesisHint.textContent = 'Brána z vesnice je na východě (X 29 / Y 11).';
@@ -174,7 +178,7 @@ function updateRegionUI() {
     regionName.value = '';
   }
   regionForm.hidden = !editable;
-  genesisHint.hidden = !(inside && !following && (inVillage || (map?.gateway && who && who.x >= 50 && who.x < 64)));
+  genesisHint.hidden = !(inside && !following && (exit || inVillage || (map?.gateway && who && who.x >= 50 && who.x < 64)));
   const proposal = editable && region?.suggestedName ? 'Návrh AI: ' + region.suggestedName : '';
   regionProposal.hidden = !proposal;
   if (regionProposal.textContent !== proposal) regionProposal.textContent = proposal;
@@ -412,9 +416,9 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
-  let joinTier = 2;
+  let joinTier = 3;
   const sendJoin = () => {
-    const capabilities = joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
+    const capabilities = joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
     if (account) send({ type: 'join', ...capabilities });
     else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
   };
@@ -456,7 +460,9 @@ function connect() {
       map = packet.world;
       worldOverview = []; atlas.setWorld(map);
       if (!board || !previousMap || previousMap.id !== map.id || previousMap.tiles.join() !== map.tiles.join() ||
-          previousMap.genesis?.width !== map.genesis?.width || previousMap.genesis?.height !== map.genesis?.height) {
+          previousMap.genesis?.width !== map.genesis?.width || previousMap.genesis?.height !== map.genesis?.height ||
+          JSON.stringify(previousMap.infinite) !== JSON.stringify(map.infinite) ||
+          JSON.stringify(previousMap.gateways) !== JSON.stringify(map.gateways)) {
         board?.destroy();
         regions.clear();
         gameCanvas.setAttribute('aria-label', map.genesis ? 'Mapa světa: Gemma Village a okolí' : 'Mapa Gemma Village');
@@ -511,6 +517,8 @@ function connect() {
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
       notice({
         chat_rate: 'Zpráv posíláš moc rychle. Chvilku počkej.',
+        world_limit: 'Tady končí současný rozsah světa. Zkus jinou cestu.',
+        region_unavailable: 'Uložená oblast teď není dostupná. Zkus připojení později.',
         region_preparing: 'Nový kraj se připravuje. Zkus stejný krok za chvilku.',
         invalid_follow: 'Tuto postavu už na mapě nejde sledovat.',
         invalid_region_name: 'Název se nepodařilo uložit. Zkontroluj oblast a zkus jiný název.',

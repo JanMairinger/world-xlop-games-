@@ -154,8 +154,8 @@ def negotiate(browser):
     page.get_by_test_id("nickname").fill("Legacy")
     page.get_by_test_id("join").click()
     expect(page.get_by_test_id("connection")).to_have_attribute("data-state", "online")
-    assert [(p.get("genesis"), p.get("evolution")) for p in attempts] == [
-        (True, True), (True, None), (None, None),
+    assert [(p.get("genesis"), p.get("evolution"), p.get("infinite")) for p in attempts] == [
+        (True, True, True), (True, True, None), (True, None, None), (None, None, None),
     ]
     expect(page.get_by_test_id("open-overview")).to_be_hidden()
     page.close()

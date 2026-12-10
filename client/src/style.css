@@ -241,3 +241,28 @@ dialog form { display: flex; justify-content: flex-end; margin-top: 1rem; }
 @media (max-width: 450px) {
   .overview-regions { padding-inline-start: 0; gap: .3rem .6rem; font-size: .82rem; list-style-position: inside; }
 }
+
+/* Keep the area name on its own row instead of squeezing it between controls. */
+@media (max-width: 600px) {
+  .world .panel-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "tag coords" "name overview";
+    gap: .25rem .55rem;
+    padding: .3rem .6rem;
+  }
+  .world .panel-tag { grid-area: tag; }
+  .world .coords { grid-area: coords; justify-self: end; }
+  .world .panel-top .region-location {
+    grid-area: name;
+    text-align: start;
+    overflow-wrap: break-word;
+  }
+  .world .overview-open {
+    grid-area: overview;
+    justify-self: end;
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: .5rem;
+  }
+}

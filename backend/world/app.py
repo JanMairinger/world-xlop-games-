@@ -21,7 +21,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from psycopg import Error as DatabaseError
 
-from .map_data import DEFAULT_WORLD_PATH, WorldMap, load_world
+from .map_data import DEFAULT_WORLD_PATH, WorldMap, core_coordinate, load_world
 from .storage import Player, PostgresStore, Store
 from .events import event_envelope
 
@@ -84,6 +84,8 @@ class Peer:
     ai_role: str | None = None
     genesis: bool = False
     evolution: bool = False
+    infinite: bool = False
+    infinite_chunks: dict = field(default_factory=dict)
     followed: str | None = None
     evolution_chunks: dict = field(default_factory=dict)
     regions: dict = field(default_factory=dict)
@@ -111,7 +113,7 @@ def within_window(history: deque[float], now: float, limit: int, window: float) 
 
 
 class Hub:
-    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None) -> None:
+    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None) -> None:
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
@@ -121,10 +123,14 @@ class Hub:
         self.open_sockets = 0
         self.genesis_state = genesis_state
         self.region_metadata: dict[str, dict] = {}
+        self.infinite = None
         self.frontier = None
         if evolution_state:
             from .frontier import Frontier
             self.frontier = Frontier(world.evolution, evolution_state, self)
+        if infinite_state:
+            from .infinite_presence import InfinitePresence
+            self.infinite = InfinitePresence(infinite_state, self)
 
     def snapshot(self) -> list[dict[str, Any]]:
         people = [peer.player.public() for peer in self.connected.values() if peer.player is not None]
@@ -145,9 +151,23 @@ class Hub:
                 peer.send({"type": "players", "players": self.visible_players(peer, people)})
 
     def visible_players(self, peer, people):
+        signed = []
+        if self.infinite:
+            legacy = []
+            for p in people:
+                if core_coordinate(p["x"], p["y"]):
+                    legacy.append(p)
+                elif peer.infinite and (
+                    p["id"] == peer.player.id or (
+                        (where := self.infinite.engine.region_at(p["x"], p["y"])) is not None
+                        and where.id in self.infinite.outline
+                    )
+                ):
+                    signed.append(p)
+            people = legacy
         if peer.evolution:
             # Undiscovered frontier guest coordinates are local information.
-            return [p for p in people if p["x"] < 64 or p["id"] == peer.player.id
+            return signed + [p for p in people if p["x"] < 64 or p["id"] == peer.player.id
                     or (region := self.world.evolution.region_at(p["x"], p["y"])) is not None
                     and region.id in self.frontier.outline]
         if peer.genesis:
@@ -205,6 +225,14 @@ class Hub:
         profile = await self.identity.resolve(peer.token)
         if not profile or profile["id"] != player.id:
             peer.error("invalid_region_name", "Přihlášení už není platné.")
+            return
+        if self.infinite and peer.infinite and not core_coordinate(player.x, player.y):
+            try:
+                saved = await self.infinite.rename(player, data)
+            except ValueError:
+                saved = False
+            if not saved:
+                peer.error("invalid_region_name", "Název se nepodařilo uložit.")
             return
         if self.frontier and peer.evolution and player.x >= 64:
             try:
@@ -397,6 +425,10 @@ class Hub:
     async def join(self, peer: Peer, data: dict[str, Any], cookie: str | None = None) -> None:
         peer.genesis = False
         peer.evolution = False
+        peer.infinite = False
+        if data.get("infinite") is True:
+            peer.infinite = self.infinite is not None and data.get("evolution") is True and data.get("genesis") is True
+            data = {key: value for key, value in data.items() if key != "infinite"}
         if data.get("evolution") is True:
             peer.evolution = self.frontier is not None and data.get("genesis") is True
             data = {key: value for key, value in data.items() if key != "evolution"}
@@ -446,6 +478,16 @@ class Hub:
             player = Player(str(uuid.uuid4()), nickname, *self.world.spawn)
             await self.store.create_player(self.world.id, token_digest(token), player)
 
+        if self.infinite and (data.keys() == {"type"} or "resumeToken" in data):
+            signed = await self.infinite.state.get_position(player.id, player.kind)
+            if signed is not None:
+                if not peer.infinite:
+                    peer.error("client_update_required", "Aktualizuj klienta pro návrat do nových pomezí.")
+                    return
+                if not self.world.passable(*signed):
+                    peer.error("region_unavailable", "Uložená oblast není dostupná.")
+                    return
+                player = replace(player, x=signed[0], y=signed[1])
         if self.frontier and not peer.evolution and player.x >= 64:
             peer.error("client_update_required", "Aktualizuj klienta pro návrat do rozšířeného světa.")
             return
@@ -454,6 +496,8 @@ class Hub:
             return
         if peer.evolution:
             await self.frontier.initial_overview()
+        if peer.infinite:
+            await self.infinite.initial_overview()
         peer.player = player
         self.connected[player.id] = peer
         peer.send({
@@ -461,7 +505,7 @@ class Hub:
             **({"resumeToken": token} if token is not None else {}),
             "protocolVersion": 1, "worldId": self.world_id,
             "world": {
-                **self.world.payload(peer.genesis, peer.evolution),
+                **self.world.payload(peer.genesis, peer.evolution, peer.infinite),
                 "mayor": {**self.world.data["mayor"], "kind": "npc"},
             },
             "players": self.visible_players(peer, self.snapshot()),
@@ -471,6 +515,9 @@ class Hub:
             for other in (*self.connected.values(), *self.companions.values()):
                 if other is not peer and other.player:
                     await self.area(other.player.x, other.player.y)
+        if peer.infinite:
+            await self.infinite.arrived(player, player.x, player.y, reconcile=True)
+            self.infinite.sync(peer)
         if peer.evolution:
             self.frontier.send_overview(peer)
             self.frontier.sync(peer)
@@ -488,8 +535,21 @@ class Hub:
             return
         peer.attempted_moves_at = now
         assert peer.player is not None
-        x, y = self.world.target(peer.player.x, peer.player.y, dx, dy, evolve=peer.evolution)
-        new = replace(peer.player, x=x, y=y)
+        old = peer.player
+        x, y = self.world.target(old.x, old.y, dx, dy, evolve=peer.evolution, infinite=peer.infinite)
+        if (x, y) == (old.x, old.y):
+            peer.error("blocked", "Na pomezí vede jen vyznačený průchod.")
+            return
+        new = replace(old, x=x, y=y)
+        if peer.infinite:
+            region = self.infinite.engine.region_at(x, y)
+            if region and self.infinite.engine.dna(region) is None:
+                availability = self.infinite.request(region, old.id, now)
+                if availability == "limit":
+                    peer.error("world_limit", "Limit otevřených oblastí tohoto světa byl dosažen.")
+                else:
+                    peer.error("region_preparing", "Oblast se připravuje. Zkus krok za chvíli.")
+                return
         if peer.evolution:
             region = self.frontier.engine.region_at(x, y)
             if region is not None and self.frontier.engine.dna(region) is None:
@@ -499,12 +559,21 @@ class Hub:
         if not self.world.passable(new.x, new.y) or (self.world.genesis and not peer.genesis and new.x >= self.world.width - 1):
             peer.error("blocked", "You cannot walk there.")
             return
-        if new.kind == "human":
+        across_infinite = peer.infinite and (
+            not core_coordinate(old.x, old.y) or not core_coordinate(new.x, new.y))
+        if across_infinite:
+            if not await self.infinite.state.move_position(new.id, new.kind, new.x, new.y):
+                peer.error("region_unavailable", "Polohu v pomezí se nepodařilo uložit.")
+                return
+            await self.infinite.arrived(old, new.x, new.y)
+        elif new.kind == "human":
             await self.identity.move(new.id, new.x, new.y)
         else:
             await self.store.move_player(self.world.id, new)
         await self.area(new.x, new.y, peer.player)
         peer.player = new
+        if peer.infinite:
+            self.infinite.sync(peer)
         if self.frontier:
             self.frontier.sync_actor(new.id)
         self.broadcast_players()
@@ -610,7 +679,7 @@ def create_app(
         world = load_world(map_path or Path(os.getenv("WORLD_PATH", DEFAULT_WORLD_PATH)))
         if configured_store is None:
             raise RuntimeError("DATABASE_URL is required")
-        genesis_state = evolution_state = None
+        genesis_state = evolution_state = infinite_state = None
         try:
             await configured_store.initialize(world)
             if identity is not None:
@@ -627,25 +696,46 @@ def create_app(
                     from .evolution_state import EvolutionState, local_dna_provider
                     engine = Evolution(hashlib.sha256(f"{identity.world_id}:{seed}".encode()).hexdigest())
                     endpoint = os.getenv("WORLD_DNA_OLLAMA_URL")
-                    provider = local_dna_provider(endpoint, os.getenv("WORLD_DNA_MODEL", "gemma3:1b")) if endpoint else None
+                    local = local_dna_provider(endpoint, os.getenv("WORLD_DNA_MODEL", "gemma3:1b")) if endpoint else None
+                    provider = None
+                    if local:
+                        inference_lock = asyncio.Lock()
+
+                        async def provider(region):
+                            if inference_lock.locked():
+                                return None
+                            async with inference_lock:
+                                return await local(region)
+
                     evolution_state = EvolutionState(configured_store, identity, engine, provider)
                     await evolution_state.initialize()
                     world = world.with_evolution(engine)
+                    from .infinite import Infinite
+                    from .infinite_state import InfiniteState
+                    infinite_engine = Infinite(engine.seed, radius=int(os.getenv("WORLD_INFINITE_RADIUS", "2")))
+                    # Reuse the same provider without allowing the two generations
+                    # to run private-model inference simultaneously.
+                    infinite_state = InfiniteState(configured_store, identity, infinite_engine, provider,
+                                                   region_cap=int(os.getenv("WORLD_INFINITE_CAP", "32")))
+                    await infinite_state.initialize()
+                    world = world.with_infinite(infinite_engine)
                 await imagination.initialize()
                 await life.initialize(world, genesis_state)
 
                 companion.world_name = world.data["name"]
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
-        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state)
+        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state)
         try:
             yield
         finally:
+            if app.state.hub.infinite:
+                await app.state.hub.infinite.close()
             if app.state.hub.frontier:
                 await app.state.hub.frontier.close()
                 await evolution_state.close()
 
-    app = FastAPI(title="XLOP WORLD", version="0.5.0", lifespan=lifespan,
+    app = FastAPI(title="XLOP WORLD", version="0.6.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     if identity is not None:
         app.include_router(identity.router)

@@ -1,6 +1,6 @@
-# XLOP WORLD 0.5.0
+# XLOP WORLD 0.6.0 (fáze A)
 
-[Evolution: World DNA, testovací nasazení a návrat](docs/EVOLUTION-0.5.0.md) · [Přehled změn](CHANGELOG.md)
+[Infinite Genesis: návod, test a návrat](docs/INFINITE-0.6.0.md) · [Přehled změn](CHANGELOG.md)
 
 **From hallucination to reality. / Z halucinace do reality.**
 
