@@ -492,6 +492,7 @@ class Hub:
                 "object_budget": "Deník světa dosáhl limitu. Správce musí připravit archivaci.",
                 "object_capacity": "Inventář nebo prostor osady je plný.",
                 "object_missing": "Tento předmět nemáš.",
+                "object_building": "Na této stavbě nic nepoložíš. Zkus vedlejší pole.",
             }[error])
             return
         await self.sync_civilization(peer, broadcast=True, request_id=data["request_id"])

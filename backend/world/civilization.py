@@ -282,6 +282,13 @@ class Civilization:
                 return "object_distance"
             object_id = value
         else:
+            # Both writes hold the settlement row lock. After a construction
+            # commits, its tile is no longer available for a loose object.
+            if self.builder and any(
+                (building["x"], building["y"]) == (x, y)
+                for building in await self.builder.overlay(conn, region.id)
+            ):
+                return "object_building"
             result = await conn.execute("""
                 SELECT count(*) FROM xlop_civ_object
                 WHERE world_id=%s AND region_id=%s AND owner_id IS NULL
