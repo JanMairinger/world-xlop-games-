@@ -5,7 +5,7 @@ import { mapBounds, type Civilization, type Player, type Point, type Region, typ
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
@@ -221,6 +221,16 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
 
     refreshCamera() { if (this.ready) { this.onResize(); this.refreshGateLabel(); } }
 
+    snapActors() {
+      if (!this.ready) return;
+      for (const info of this.rendered.values()) {
+        this.tweens.killTweensOf(info.actor);
+        const pos = centerTile({ x: info.gridX, y: info.gridY });
+        info.actor.setPosition(pos.x, pos.y);
+      }
+      this.refreshCamera();
+    }
+
     refreshActors() {
       if (!this.ready) return;
       for (const [id, info] of this.rendered) {
@@ -309,6 +319,17 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       civilization = next;
       scene.drawCivilization();
     },
-    destroy() { observer.disconnect(); game.destroy(true); }
+    visible(active) {
+      if (!game.isBooted) return;
+      game.input.enabled = active;
+      if (active) { scene.snapActors(); game.loop.wake(); }
+      else game.loop.sleep();
+    },
+    destroy() {
+      observer.disconnect();
+      // Phaser processes destroy from its next frame.
+      if (game.isBooted && !game.loop.running) game.loop.wake();
+      game.destroy(true);
+    }
   };
 }
