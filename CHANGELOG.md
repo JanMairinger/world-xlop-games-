@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## 0.7.0 – prototyp autonomní stavby (nevydáno)
+
+- Povolený AI společník může sám zvolit dům či studnu v existující osadě pomezí. Stavba je skutečná a trvalá, zaznamenaná v kronice. [Nastavení a návrat](docs/AUTONOMOUS-BUILDING-0.7.0.md).
+
 ## 0.6.0 – Infinite Civilization, fáze B3 (stavby)
 
 - Hráči i hosté si mohou zblízka prohlédnout dům, studnu, tržiště nebo ruiny. [Popis a testy](docs/CIVILIZATION-BUILDINGS-0.6.0.md).

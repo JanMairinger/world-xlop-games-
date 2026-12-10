@@ -26,6 +26,7 @@ class Civilization:
         self.store = state.store
         self.engine = state.engine
         self.world = uuid.UUID(state.world_id)
+        self.builder = None
 
     async def initialize(self):
         async with await self.store.connect() as conn:
@@ -149,9 +150,10 @@ class Civilization:
                 SELECT dna FROM xlop_civ_settlement WHERE world_id=%s AND region_id=%s
             """, (self.world, region.id))
             row = await found.fetchone()
+            extra = await self.builder.overlay(conn, region.id) if row and self.builder else []
         if row:
             settlement = row[0]
-            for building in settlement["buildings"]:
+            for building in settlement["buildings"] + extra:
                 distance = abs(player.x-building["x"]) + abs(player.y-building["y"])
                 if (distance <= 1 and building["kind"] in BUILDING_DETAILS
                         and self._building_id(region, settlement["version"], building) == target):
@@ -175,9 +177,10 @@ class Civilization:
                 row = await found.fetchone()
                 if row:
                     settlement = row[0]
+                    extra = await self.builder.overlay(conn, region.id) if self.builder else []
                     settlement = {**settlement, "buildings": [
                         {**building, "id": str(self._building_id(region, settlement["version"], building))}
-                        for building in settlement["buildings"]
+                        for building in settlement["buildings"] + extra
                     ]}
                     found = await conn.execute("""
                         SELECT id,kind,x,y FROM xlop_civ_object

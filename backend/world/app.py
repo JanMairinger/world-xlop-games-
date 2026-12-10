@@ -354,6 +354,19 @@ class Hub:
                 return {"accepted": True}
             def occupied_tiles():
                 return {(p["x"], p["y"]) for p in self.snapshot() if p["id"] != actor_id}
+            if kind == "life_build_offer" and self.civilization and self.civilization.builder:
+                return {"offer": await self.civilization.builder.offer(actor, occupied_tiles() | {(player.x, player.y)})}
+            if kind == "life_build" and self.civilization and self.civilization.builder:
+                built = await self.civilization.builder.construct(
+                    actor, action["offer"], action["goal_id"], occupied_tiles() | {(player.x, player.y)})
+                if built:
+                    for viewer in self.connected.values():
+                        if not viewer.civilization or not viewer.player:
+                            continue
+                        where = self.civilization.engine.region_at(viewer.player.x, viewer.player.y)
+                        if where and where.id == action["offer"].region:
+                            await self.sync_civilization(viewer)
+                return {"accepted": built}
             if kind in {"connect", "context", "life_snapshot"}:
                 if self.frontier:
                     self.frontier.warm(player.x, player.y)
@@ -792,10 +805,14 @@ def create_app(
                     from .civilization import Civilization
                     civilization = Civilization(infinite_state)
                     await civilization.initialize()
+                    from .construction import Builder
+                    civilization.builder = Builder(civilization, os.getenv("WORLD_AUTOBUILD_ACTOR_ID"))
+                    await civilization.builder.initialize()
                 await imagination.initialize()
                 if civilization:
                     await civilization.initialize_ideas()
                 imagination.civilization = civilization
+                life.builder = civilization.builder if civilization else None
                 await life.initialize(world, genesis_state)
 
                 companion.world_name = world.data["name"]
