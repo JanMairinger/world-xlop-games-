@@ -11,3 +11,5 @@ One configured actor per world, at most one attempt per 30 minutes per world (in
 Use the [isolated staging guide](INFINITE-0.6.0.md). Set `XLOP_TEST_DATABASE_URL` to an isolated PostgreSQL 17 endpoint and run `PYTHONPATH=backend python -m pytest -q backend`. The construction regression uses a real paired WebSocket, no connected players, and checks restart persistence and opt-out before commit. The Bridge tests run with `PYTHONPATH=bridge python -m unittest discover -s bridge/tests -v`.
 
 Two additive tables hold constructions/chronicle evidence and the cooldown. Binary rollback to 0.6 hides these additions; do not remove the tables, so starting 0.7 again restores the overlays and history. Restoring a pre-prototype backup discards constructions and other writes made later. No automatic release or live rollout is included.
+
+For the opt-in end-to-end model smoke, start CPU-only Ollama with `gemma3:1b` on loopback port 58129, then set `XLOP_TEST_CONSTRUCTION_GEMMA=1 PYTHONPATH=backend:bridge` and run the construction test above. The real model's choice travels back across the paired WebSocket, is stored in disposable PostgreSQL, and is verified after restart.

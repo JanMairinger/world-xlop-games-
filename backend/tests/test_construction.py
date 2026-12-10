@@ -47,8 +47,13 @@ def test_autonomous_construction_is_bounded_and_persistent(database, monkeypatch
                 fixture = SimpleNamespace(id=who, kind="human", x=x, y=y)
                 view = await hub.civilization.view(fixture, admit=True)
                 if view["settlement"]:
-                    assert view["settlement"]["buildings"] and not hub.connected
-                    return fixture, view
+                    async with await store.connect() as conn:
+                        plot = await anext(hub.civilization.builder._plots(
+                            conn, region.id, view["settlement"], set(),
+                        ), None)
+                    if plot is not None:
+                        assert view["settlement"]["buildings"] and not hub.connected
+                        return fixture, view
             raise AssertionError("Synthetic world could not produce a settlement")
 
 
