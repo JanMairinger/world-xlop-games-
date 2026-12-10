@@ -12,9 +12,10 @@ from playwright.sync_api import expect, sync_playwright
 from genesis_ui import BASE, PLAYER, PROFILE
 from infinite_ui import INFINITE, WEST
 
+WELL_ID = "72bdd1d5-78ea-572a-bbe5-4db7265f18e7"
 ITEM = {"id": "snow-1", "kind": "snow_bloom", "x": -2, "y": 11}
 SETTLEMENT = {"version": 1, "name": "Květinový Brod", "kind": "village",
-              "buildings": [{"kind": "house", "x": -6, "y": 12}, {"kind": "well", "x": -4, "y": 12}],
+              "buildings": [{"kind": "house", "x": -6, "y": 12}, {"kind": "well", "x": -4, "y": 12, "id": WELL_ID}],
               "paths": [{"x": x, "y": 11} for x in range(-7, 0)]}
 
 
@@ -49,6 +50,10 @@ def exercise(browser, mobile, guest=False):
             elif kind == "move":
                 hero["x"] += packet["dx"]
                 send(type="players", players=[hero])
+            elif kind == "civilization_inspect":
+                assert packet == {"type": kind, "building_id": WELL_ID}
+                send(type="civilization_building", region="west", building_id=WELL_ID,
+                     label="Studna", text="Společná studna stojí u cesty.")
             elif kind == "civilization_pickup":
                 assert packet["object_id"] == ITEM["id"] and not guest
                 assert UUID(packet["request_id"]).version == 4
@@ -79,6 +84,11 @@ def exercise(browser, mobile, guest=False):
     expect(panel).to_have_attribute("open", "")
     expect(page.get_by_test_id("civilization-title")).to_contain_text(SETTLEMENT["name"])
     expect(page.get_by_test_id("civilization-objects")).to_contain_text("Sněžný květ")
+    inspect = panel.get_by_role("button", name="Prohlédnout: Studna")
+    expect(inspect).to_be_enabled()
+    inspect.tap() if mobile else inspect.click()
+    detail = page.get_by_test_id("civilization-building-detail")
+    expect(detail).to_have_text("Studna: Společná studna stojí u cesty.")
     pickup = panel.get_by_role("button", name="Sebrat: Sněžný květ")
     if guest:
         expect(pickup).to_have_count(0)
@@ -89,8 +99,11 @@ def exercise(browser, mobile, guest=False):
     if mobile:
         page.get_by_test_id("move-right").tap()
     else:
+        page.get_by_test_id("game-canvas").focus()
         page.keyboard.press("ArrowRight")
     expect(pickup).to_be_enabled()
+    expect(inspect).to_be_disabled()
+    expect(detail).to_be_empty()
     pickup.click()
     expect(pickup).to_have_count(0)
     inv = page.get_by_test_id("civilization-inventory")

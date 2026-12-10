@@ -481,6 +481,8 @@ function connect() {
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'region') {
       if (state === 'online' && map && regionFits(packet.region, map)) rememberRegion(packet.region);
+    } else if (packet.type === 'civilization_building') {
+      if (state === 'online') civilization.showBuilding(packet);
     } else if (packet.type === 'civilization') {
       if (state === 'online') { civilization.apply(packet); board?.setCivilization(packet); }
     } else if (packet.type === 'overview') {
@@ -521,6 +523,10 @@ function connect() {
         return;
       }
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
+      if (packet.code.startsWith('building_') || packet.code === 'invalid_building') {
+        civilization.buildingError(packet.message?.slice(0,160) || 'Stavbu se nepodařilo prohlédnout.');
+        return;
+      }
       if (packet.code.startsWith('object_') || packet.code === 'invalid_object') {
         const message = packet.message?.slice(0,200) || 'Předmět se nepodařilo přesunout.';
         civilization.reject(message);
