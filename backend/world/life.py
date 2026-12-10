@@ -42,6 +42,7 @@ class LifeTurn:
     mode: str
     context: dict
     cycle: str | None = None
+    construction: object | None = None
 
 
 class Life:
@@ -49,6 +50,7 @@ class Life:
         self.store, self.identity, self.on_actor, self.imagination = store, identity, on_actor, imagination
         self.world = None
         self.genesis_state = None
+        self.builder = None
         self.inference = deque()
         self.busy = None
         self.router = APIRouter(prefix="/api/v1")
@@ -102,6 +104,8 @@ class Life:
                 WHERE world_id=%s ORDER BY id DESC LIMIT %s
             """, (self.identity.world_id, READ_LIMIT))
             rows = await cursor.fetchall()
+            if self.builder is not None:
+                rows = sorted(rows + await self.builder.events(conn), key=lambda row: row[5], reverse=True)[:READ_LIMIT]
         return {"entries": [{"id": str(r[0]), "actor_id": str(r[1]), "actor_name": r[2],
                              "kind": r[3], "place": r[4], "created_at": r[5].isoformat()}
                             for r in rows]}
@@ -241,6 +245,17 @@ class Life:
             return turn, 0
         if state.ready > now:
             return None, min(30, max(.05, state.ready-now))
+        if self.builder and self.builder.enabled(actor) and self._budget(now):
+            answer = await self.on_actor(actor, {"type": "life_build_offer"})
+            if answer and (offer := answer.get("offer")):
+                from .construction import CHOICES
+                candidates = [{"id": key, "label": label} for key, (_, label) in CHOICES.items()]
+                candidates.append({"id": "rest", "label": "Odpočiň si bez stavby"})
+                candidate = replace(state, ready=now+REST_SECONDS, cycle=str(uuid.uuid4()))
+                await self.save(actor, candidate)
+                self._swap(state, candidate)
+                self._reserve(actor, now)
+                return LifeTurn("goal", {"choices": candidates}, cycle=state.cycle, construction=offer), 0
         available = planner.choices(self.world, here, occupied, tuple(reversed(state.recent)))
         if len(available) <= 1:
             candidate = replace(state, ready=now+RETRY_SECONDS, x=here[0], y=here[1])
@@ -282,6 +297,12 @@ class Life:
         kind = proposal["type"]
         if kind == "idle":
             return "idle", "idle"
+        if turn.construction is not None:
+            if kind != "goal" or proposal["goal_id"] == "rest":
+                return "idle", "idle"
+            result = await self.on_actor(actor, {"type": "life_build", "offer": turn.construction,
+                                                 "goal_id": proposal["goal_id"]})
+            return ("applied", "applied") if result and result.get("accepted") else ("rejected", "not_applied")
         if turn.mode == "lore":
             from .imagination import Job
             job = Job(turn.cycle, "lore", actor["ownerId"], actor["id"], actor["worldId"], 0, turn.context)

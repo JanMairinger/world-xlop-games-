@@ -2,7 +2,7 @@ type Page = 'dialogue' | 'memory' | 'lore' | 'chronicle';
 type Outcome = 'timeout' | 'offline';
 type ChronicleEntry = { id: string; actor_name: string; kind: string; place: string | null; created_at: string };
 const chronicledActions: Record<string, string> = {
-  visit: 'navštívila místo', goal_completed: 'dokončila cíl', rest: 'začala odpočívat', legend: 'zapsala neověřený návrh legendy',
+  visit: 'navštívila místo', goal_completed: 'dokončila cíl', rest: 'začala odpočívat', legend: 'zapsala neověřený návrh legendy', construction: 'postavila stavbu',
 };
 type Role = 'human' | 'ai';
 type ActorRole = 'companion' | 'director' | 'mayor';
