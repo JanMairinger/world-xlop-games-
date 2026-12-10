@@ -4,6 +4,13 @@ import uuid
 
 from psycopg.types.json import Jsonb
 from .settlement_plan import OBJECT_KINDS as KINDS, plan
+
+BUILDING_DETAILS = {
+    "house": ("Dům", "Obydlí osadníků. Krov chrání před větrem a deštěm."),
+    "well": ("Studna", "Společná studna stojí u cesty. Osadníci tu berou vodu."),
+    "market": ("Tržiště", "Prostranství, kde se obyvatelé setkávají. Obchod zatím není otevřený."),
+    "ruins": ("Ruiny", "Z bývalé stavby zůstalo několik kamenů a vzpomínka na její obyvatele."),
+}
 CAPACITY = 12
 GROUND_CAP = 24
 ACTION_BUDGET = 250_000
@@ -124,6 +131,36 @@ class Civilization:
             VALUES (%s,%s,%s,%s,%s,%s)
         """, (self.world, region.id, request, actor, action, object_id))
 
+    def _building_id(self, region, version, building):
+        return uuid.uuid5(self.world, f"civ:building:{version}:{region.id}:"
+                                     f"{building['x']}:{building['y']}:{building['kind']}")
+
+    async def inspect_building(self, player, data):
+        if set(data) != {"type", "building_id"}:
+            return "invalid_building", None
+        target = self._uuid(data["building_id"])
+        if target is None or target.version != 5:
+            return "invalid_building", None
+        region = self.engine.region_at(player.x, player.y)
+        if region is None:
+            return "building_distance", None
+        async with await self.store.connect() as conn:
+            found = await conn.execute("""
+                SELECT dna FROM xlop_civ_settlement WHERE world_id=%s AND region_id=%s
+            """, (self.world, region.id))
+            row = await found.fetchone()
+        if row:
+            settlement = row[0]
+            for building in settlement["buildings"]:
+                distance = abs(player.x-building["x"]) + abs(player.y-building["y"])
+                if (distance <= 1 and building["kind"] in BUILDING_DETAILS
+                        and self._building_id(region, settlement["version"], building) == target):
+                    label, text = BUILDING_DETAILS[building["kind"]]
+                    return None, {"type": "civilization_building", "region": region.id,
+                                  "building_id": str(target), "label": label, "text": text}
+        # Do not distinguish a hidden/foreign building from an out-of-range one.
+        return "building_distance", None
+
     async def view(self, player, *, admit=False):
         region = self.engine.region_at(player.x, player.y)
         actor = self.state._actor_id(player.id, player.kind) if player.kind == "human" else None
@@ -138,6 +175,10 @@ class Civilization:
                 row = await found.fetchone()
                 if row:
                     settlement = row[0]
+                    settlement = {**settlement, "buildings": [
+                        {**building, "id": str(self._building_id(region, settlement["version"], building))}
+                        for building in settlement["buildings"]
+                    ]}
                     found = await conn.execute("""
                         SELECT id,kind,x,y FROM xlop_civ_object
                         WHERE world_id=%s AND region_id=%s AND owner_id IS NULL

@@ -89,6 +89,7 @@ class Peer:
     civilization: bool = False
     civilization_inventory: list = field(default_factory=list)
     civilization_at: deque[float] = field(default_factory=deque)
+    building_at: deque[float] = field(default_factory=deque)
     followed: str | None = None
     evolution_chunks: dict = field(default_factory=dict)
     regions: dict = field(default_factory=dict)
@@ -412,6 +413,8 @@ class Hub:
                 await self.move(peer, data)
             elif kind == "chat":
                 self.chat(peer, data)
+            elif kind == "civilization_inspect" and peer.civilization:
+                await self.inspect_building(peer, data)
             elif kind in {"civilization_pickup", "civilization_drop"} and peer.civilization:
                 await self.civilization_action(peer, data, cookie)
             elif kind == "name_region":
@@ -441,6 +444,17 @@ class Hub:
                 region = self.civilization.engine.region_at(other.player.x, other.player.y)
                 if region and region.id == state["region"]:
                     other.send({**state, "inventory": other.civilization_inventory})
+
+    async def inspect_building(self, peer, data):
+        if not within_window(peer.building_at, self.clock(), 5, 10.0):
+            peer.error("building_rate", "Zkus to za chvíli.")
+            return
+        error, result = await self.civilization.inspect_building(peer.player, data)
+        if error:
+            peer.error(error, "Neplatný požadavek." if error == "invalid_building"
+                       else "Přistup blíž ke stavbě.")
+        else:
+            peer.send(result)
 
     async def civilization_action(self, peer, data, cookie):
         if not within_window(peer.civilization_at, self.clock(), 8, 10.0):

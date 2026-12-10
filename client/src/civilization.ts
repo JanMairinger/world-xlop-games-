@@ -1,9 +1,13 @@
-import type { Civilization, ObjectKind, Point } from './protocol';
+import type { BuildingInspection, BuildingKind, Civilization, ObjectKind, Point } from './protocol';
 
 const names: Record<ObjectKind, [string, string]> = {
   snow_bloom: ['Sněžný květ', 'Jemný květ ze sněžného kraje.'],
   river_stone: ['Říční oblázek', 'Hladký kámen obroušený vodou.'],
   sun_seed: ['Sluneční semínko', 'Drobné semínko z teplejšího kraje.'],
+};
+
+const buildingNames: Record<BuildingKind, string> = {
+  house: 'Dům', well: 'Studna', market: 'Tržiště', ruins: 'Ruiny',
 };
 
 function requestId() {
@@ -23,6 +27,10 @@ export function mountCivilization(send: (message: object) => boolean) {
   const objects = document.querySelector<HTMLElement>('[data-testid=civilization-objects]')!;
   const inventory = document.querySelector<HTMLElement>('[data-testid=civilization-inventory]')!;
   const feedback = document.querySelector<HTMLElement>('[data-testid=civilization-feedback]')!;
+  const buildingSection = document.querySelector<HTMLElement>('[data-testid=civilization-buildings]')!;
+  const buildings = document.querySelector<HTMLElement>('[data-testid=civilization-building-list]')!;
+  const buildingDetail = document.querySelector<HTMLElement>('[data-testid=civilization-building-detail]')!;
+  let selectedBuilding: string | undefined;
   let latest: Civilization | undefined, me: Point | undefined, signedIn = false;
   let pending: string | undefined, timeout = 0, signature = '';
   const near = (pos: Point) => !!me && Math.abs(me.x-pos.x) + Math.abs(me.y-pos.y) <= 1;
@@ -51,7 +59,7 @@ export function mountCivilization(send: (message: object) => boolean) {
   }
 
   function makeRow(parent: HTMLElement, key: string, label: string, description: string,
-                   action: string, allowed: boolean, run: () => void) {
+                   action: string, allowed: boolean, run: () => void, publicAction = false) {
     const item = document.createElement('li');
     const words = document.createElement('div');
     const name = document.createElement('strong');
@@ -60,14 +68,14 @@ export function mountCivilization(send: (message: object) => boolean) {
     reason.textContent = description;
     words.append(name, reason);
     item.append(words);
-    if (signedIn) {
+    if (signedIn || publicAction) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'secondary';
       button.textContent = action;
       button.dataset.itemAction = key;
       button.setAttribute('aria-label', action + ': ' + label);
-      button.disabled = !!pending || !allowed;
+      button.disabled = (!publicAction && !!pending) || !allowed;
       button.addEventListener('click', run);
       item.append(button);
     }
@@ -85,7 +93,13 @@ export function mountCivilization(send: (message: object) => boolean) {
     panel.hidden = !latest;
     if (!latest) return;
     const visible = latest.objects.map(obj => ({ obj, ready: near(obj) }));
-    const current = JSON.stringify([latest, visible.map(x => x.ready), signedIn, pending]);
+    const structures = (latest.settlement?.buildings ?? []).filter(b => b.id !== undefined);
+    const nearby = structures.map(near);
+    if (selectedBuilding && !structures.some((b, i) => b.id === selectedBuilding && nearby[i])) {
+      selectedBuilding = undefined;
+      buildingDetail.textContent = '';
+    }
+    const current = JSON.stringify([latest, visible.map(x => x.ready), nearby, signedIn, pending]);
     if (current === signature) return;
     signature = current;
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.itemAction : undefined;
@@ -107,6 +121,20 @@ export function mountCivilization(send: (message: object) => boolean) {
       makeRow(inventory, item.kind, `${name} ×${item.count}`, description, 'Položit', !!latest.settlement,
         () => submit({ type: 'civilization_drop', kind: item.kind }));
     }
+    buildingSection.hidden = !structures.length;
+    buildings.replaceChildren();
+    for (const [index, b] of structures.entries()) {
+      if (!b.id) continue;
+      const id = b.id;
+      const ready = nearby[index];
+      const hint = `X ${b.x} / Y ${b.y}.` + (ready ? '' : ' Přistup blíž.');
+      makeRow(buildings, id, buildingNames[b.kind], hint, 'Prohlédnout', ready, () => {
+        if (!near(b)) return;
+        const sent = send({ type: 'civilization_inspect', building_id: id });
+        selectedBuilding = sent ? id : undefined;
+        buildingDetail.textContent = sent ? 'Prohlížím stavbu…' : 'Spojení teď není dostupné.';
+      }, true);
+    }
     if (focused && document.activeElement === document.body) {
       const replacement = [...panel.querySelectorAll<HTMLButtonElement>('[data-item-action]')]
         .find(button => button.dataset.itemAction === focused && !button.disabled);
@@ -123,7 +151,15 @@ export function mountCivilization(send: (message: object) => boolean) {
     setPlayer(player: Point | undefined, authenticated: boolean) {
       me = player; signedIn = authenticated; render();
     },
+    showBuilding(value: BuildingInspection) {
+      if (latest?.region !== value.region || value.building_id !== selectedBuilding) return;
+      buildingDetail.textContent = `${value.label}: ${value.text}`;
+    },
+    buildingError(message: string) { if (selectedBuilding) buildingDetail.textContent = message; },
     reject(message: string) { setPending(); hint(message); render(); },
-    reset() { latest = undefined; setPending(); signature = ''; hint(''); render(); },
+    reset() {
+      latest = undefined; selectedBuilding = undefined; buildingDetail.textContent = '';
+      setPending(); signature = ''; hint(''); render();
+    },
   };
 }

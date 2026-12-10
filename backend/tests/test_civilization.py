@@ -136,3 +136,67 @@ def test_websocket_capability_and_private_inventory(database, monkeypatch):
             assert receive(old, lambda e: e["type"] == "welcome")["selfId"] == who
             old.send_json(pickup(obj))
             assert receive(old, lambda e: e["type"] == "error")["code"] == "unknown_message"
+
+
+def test_inspect_validates_server_position_rate_and_plan_identity(database, monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_genesis_play import receive
+    from test_identity import HEADERS, register
+    from test_infinite_play import CAPS
+    from world.app import create_app
+
+    store, _ = database
+    monkeypatch.setenv("WORLD_GENESIS_SEED", "buildings-inspect")
+    monkeypatch.delenv("WORLD_DNA_OLLAMA_URL", raising=False)
+    clock = SimpleNamespace(now=0.0)
+    app = create_app(store=store, clock=lambda: clock.now, allowed_origins=frozenset({HEADERS["Origin"]}))
+
+    with TestClient(app) as client:
+        who = register(client, "buildingscout").json()["profile"]["id"]
+
+        async def seed():
+            hub = app.state.hub
+            state = hub.infinite.state
+            region = state.engine.region_at(14, -1)
+            assert await state.ensure(region)
+            assert await state.move_position(who, "human", 14, -1)
+            await state.record(region, who, "human")
+            fixture = SimpleNamespace(id=who, kind="human", x=14, y=-1)
+            payload = await hub.civilization.view(fixture, admit=True)
+            building = payload["settlement"]["buildings"][0]
+            assert uuid.UUID(building["id"]).version == 5
+            outside, _ = await hub.civilization.inspect_building(
+                fixture, {"type": "civilization_inspect", "building_id": building["id"]},
+            )
+            assert outside == "building_distance"
+            assert await state.move_position(who, "human", building["x"], building["y"])
+            return building, region.id
+
+        building, region = client.portal.call(seed)
+        caps = CAPS | {"civilization": True}
+        look = {"type": "civilization_inspect", "building_id": building["id"]}
+        with client.websocket_connect("/ws", headers=HEADERS) as scout:
+            scout.send_json({"type": "join", **caps})
+            receive(scout, lambda e: e["type"] == "welcome")
+            view = receive(scout, lambda e: e["type"] == "civilization")
+            assert building in view["settlement"]["buildings"]
+            for payload, expected in ((look | {"x": building["x"]}, "invalid_building"),
+                                      (look | {"building_id": "bad"}, "invalid_building"),
+                                      (look | {"building_id": str(uuid.uuid5(uuid.NAMESPACE_URL, "other"))},
+                                       "building_distance")):
+                scout.send_json(payload)
+                assert receive(scout, lambda e: e["type"] == "error")["code"] == expected
+            for _ in range(2):
+                scout.send_json(look)
+                result = receive(scout, lambda e: e["type"] == "civilization_building")
+                assert set(result) == {"type", "region", "building_id", "label", "text"}
+                assert result["region"] == region and result["building_id"] == building["id"]
+            scout.send_json(look)
+            assert receive(scout, lambda e: e["type"] == "error")["code"] == "building_rate"
+            clock.now += 10.1
+            scout.send_json(look)
+            assert receive(scout, lambda e: e["type"] == "civilization_building")["building_id"] == building["id"]
+        async def snapshot():
+            async with await store.connect() as conn:
+                return await (await conn.execute("SELECT action FROM xlop_civ_event")).fetchall()
+        assert client.portal.call(snapshot) == [("settlement",)]

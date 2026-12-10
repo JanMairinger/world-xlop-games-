@@ -33,7 +33,9 @@ STEPS = (("ArrowRight", 1, 0), ("ArrowLeft", -1, 0), ("ArrowDown", 0, 1), ("Arro
 
 
 def reach_collectible(page, terrain, target, region_origin):
-    start = (14, -1)
+    board = game(page)
+    board.focus()
+    start = (int(board.get_attribute('data-x')), int(board.get_attribute('data-y')))
     # The portal crossing was also a move; let the authoritative 125 ms interval elapse.
     page.wait_for_timeout(160)
     explored = set()
@@ -139,6 +141,13 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 inventory.get_by_role("button", name=re.compile("Položit")).click()
                 expect(inventory).to_contain_text("Inventář je prázdný.")
                 expect(button).to_be_enabled()
+                house = next(b for b in civ["settlement"]["buildings"] if b["kind"] == "house")
+                reach_collectible(scout, terrain, (house["x"], house["y"]), (0, -32))
+                inspect = panel.locator(f'[data-item-action="{house["id"]}"]')
+                expect(inspect).to_be_enabled()
+                inspect.click()
+                expect(scout.get_by_test_id("civilization-building-detail")).to_contain_text("Dům: Obydlí osadníků.")
+                panel.screenshot(path=OUT / "civilization-building-desktop.png")
                 form = scout.get_by_test_id("region-name-form")
                 form.locator("#region-name").fill("Severní záře")
                 form.get_by_role("button", name="Uložit název").click()

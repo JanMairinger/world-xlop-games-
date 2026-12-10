@@ -31,15 +31,19 @@ export type ObjectKind = 'snow_bloom' | 'river_stone' | 'sun_seed';
 export type BuildingKind = 'house' | 'well' | 'market' | 'ruins';
 export type Settlement = {
   version: 1; name: string; kind: 'hamlet' | 'village' | 'town';
-  buildings: (Point & { kind: BuildingKind })[]; paths: Point[];
+  buildings: (Point & { kind: BuildingKind; id?: string })[]; paths: Point[];
 };
 export type Civilization = {
   type: 'civilization'; request_id?: string; region: string | null; settlement: Settlement | null;
   objects: (Point & { id: string; kind: ObjectKind })[];
   inventory: { kind: ObjectKind; count: number }[];
 };
+export type BuildingInspection = {
+  type: 'civilization_building'; region: string; building_id: string; label: string; text: string;
+};
 export type Response =
   | Civilization
+  | BuildingInspection
   | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
@@ -111,11 +115,13 @@ export const overviewFits = (r: OverviewRegion, w: World) => r.version === 3
 const pointValid = (p: Point) => !!p && boundedInt(p.x,-128,255) && boundedInt(p.y,-128,191);
 const objectKinds = ['snow_bloom','river_stone','sun_seed'];
 const buildings = ['house','well','market','ruins'];
+const buildingIdValid = (id: unknown): id is string => typeof id === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 const settlementValid = (s: Settlement) => !!s && s.version === 1 &&
   typeof s.name === 'string' && s.name.length > 0 && s.name.length <= 120 &&
   ['hamlet','village','town'].includes(s.kind) &&
   Array.isArray(s.buildings) && s.buildings.length <= 32 &&
-  s.buildings.every(b => pointValid(b) && buildings.includes(b.kind)) &&
+  s.buildings.every(b => pointValid(b) && buildings.includes(b.kind) && (b.id === undefined || buildingIdValid(b.id))) &&
   Array.isArray(s.paths) && s.paths.length <= 48 && s.paths.every(pointValid);
 const civilizationValid = (p: Civilization) =>
   (p.request_id === undefined || (typeof p.request_id === 'string' &&
@@ -133,6 +139,10 @@ export function parsePacket(value: unknown): Response | null {
     const packet: Response = JSON.parse(value);
     if (!packet || typeof packet !== 'object') return null;
     switch (packet.type) {
+      case 'civilization_building':
+        return idValid(packet.region) && buildingIdValid(packet.building_id) &&
+          typeof packet.label === 'string' && packet.label.length > 0 && packet.label.length <= 32 &&
+          typeof packet.text === 'string' && packet.text.length > 0 && packet.text.length <= 160 ? packet : null;
       case 'civilization': return civilizationValid(packet) ? packet : null;
       case 'region': return regionValid(packet.region) ? packet : null;
       case 'overview': return Array.isArray(packet.regions) && packet.regions.length <= 128 &&

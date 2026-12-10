@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## 0.6.0 – Infinite Civilization, fáze B3 (stavby)
+
+- Hráči i hosté si mohou zblízka prohlédnout dům, studnu, tržiště nebo ruiny. [Popis a testy](docs/CIVILIZATION-BUILDINGS-0.6.0.md).
+
 ## 0.6.0 – Infinite Civilization, fáze B2 (nápady od AI)
 
 - V novém pomezí lze požádat připojenou AI o nápad na osadu nebo předmět. V Knize světa zůstává jako návrh k revizi; schválení nemění skutečný svět.
