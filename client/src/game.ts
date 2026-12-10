@@ -1,3 +1,4 @@
+import { gateArrow, nearbyGate, worldGates } from './gates';
 import Phaser from 'phaser';
 import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
 import { mapBounds, type Civilization, type Player, type Point, type Region, type World } from './protocol';
@@ -13,6 +14,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   const mapWidth = limits.width * size, mapHeight = limits.height * size;
   const minX = limits.minX * size, minY = limits.minY * size;
   const regions = new Map<string, Region>();
+  const gates = worldGates(world);
   const centerTile = (pt: Point) => ({ x: (pt.x + .5) * size, y: (pt.y + .5) * size });
   let players: Player[] = [], selfId = '', following = '';
   let civilization: Civilization | undefined, civicSignature = '';
@@ -22,6 +24,8 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     private own?: Actor;
     private ready = false;
     private tiny = false;
+    private gateMarks = new Map<string, Phaser.GameObjects.Image>();
+    private gateLabel?: Phaser.GameObjects.Text;
     private civic?: Phaser.GameObjects.Graphics;
     private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
 
@@ -39,18 +43,15 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         paintSprite(texture.getContext(), kind);
         texture.refresh();
       }
-      if (world.gateways?.length) {
-        const texture = this.textures.createCanvas('frontier-gate', size, size);
-        if (texture) {
-          paintGateway(texture.getContext(), size, 0, 0);
-          texture.refresh();
-          for (const gate of world.gateways) {
-            const pos = centerTile(gate);
-            this.add.image(pos.x, pos.y, 'frontier-gate').setDepth(1)
-              .setRotation(Math.atan2(gate.dy, gate.dx));
-          }
-        }
+      for (const returning of [false, true]) {
+        const texture = this.textures.createCanvas(returning ? 'gate-return' : 'gate-out', size, size);
+        if (!texture) continue;
+        paintGateway(texture.getContext(), size, returning);
+        texture.refresh();
       }
+      this.gateLabel = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '10px',
+        fontStyle: 'bold', color: '#ffffff', backgroundColor: '#222134', padding: {x: 4, y: 2},
+      }).setDepth(11000).setOrigin(.5, 0).setVisible(false);
       this.marker(world.sign, 'sign', '1B?', '#ffd88f');
       this.scriptedMayor = this.marker(world.mayor, 'mayor', 'Gemma · pověst', '#e3c9ff');
       this.cameras.main.setBackgroundColor('#141a2a').setRoundPixels(true);
@@ -59,6 +60,8 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize, this);
         this.rendered.clear();
         this.terrain.clear();
+        this.gateMarks.clear();
+        delete parent.dataset.gateMarkers;
         this.own = undefined;
         this.ready = false;
       });
@@ -66,6 +69,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       this.ready = true;
       this.drawCivilization();
       for (const region of regions.values()) this.drawRegion(region);
+      this.refreshGateMarks();
       this.onResize();
       this.refreshActors();
     }
@@ -74,6 +78,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       this.terrain.get(id)?.destroy();
       this.terrain.delete(id);
       if (this.ready && this.textures.exists('region-' + id)) this.textures.remove('region-' + id);
+      this.refreshGateMarks();
     }
 
     drawRegion(region: Region) {
@@ -84,12 +89,45 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       paintTerrain(texture.getContext(), region, size, region, region.biome);
       const landmark = region.landmark;
       if (landmark) paintLandmark(texture.getContext(), size, landmark.x - region.x, landmark.y - region.y, landmark.kind);
-      const gate = world.gateway;
-      if (gate && gate.x >= region.x && gate.x < region.x + region.width &&
-          gate.y >= region.y && gate.y < region.y + region.height)
-        paintGateway(texture.getContext(), size, gate.x - region.x, gate.y - region.y);
       texture.refresh();
       this.terrain.set(region.id, this.add.image(region.x * size, region.y * size, key).setOrigin(0));
+      this.refreshGateMarks();
+    }
+
+    private refreshGateMarks() {
+      if (!this.ready) return;
+      const visible = new Set<string>();
+      for (const gate of gates) {
+        const onBase = gate.x >= 0 && gate.x < world.width && gate.y >= 0 && gate.y < world.height;
+        if (!onBase && ![...regions.values()].some(r => this.terrain.has(r.id) &&
+          gate.x >= r.x && gate.x < r.x + r.width && gate.y >= r.y && gate.y < r.y + r.height)) continue;
+        const key = `${gate.x},${gate.y}:${gateArrow(gate)}`;
+        const texture = gate.returning ? 'gate-return' : 'gate-out';
+        if (!this.textures.exists(texture)) continue;
+        visible.add(key);
+        if (this.gateMarks.has(key)) continue;
+        const pos = centerTile(gate);
+        this.gateMarks.set(key, this.add.image(pos.x, pos.y, texture).setDepth(4)
+          .setRotation(Math.atan2(gate.dy, gate.dx)));
+      }
+      for (const [key, marker] of this.gateMarks) {
+        if (visible.has(key)) continue;
+        marker.destroy();
+        this.gateMarks.delete(key);
+      }
+      parent.dataset.gateMarkers = [...visible].join(' ');
+      this.refreshGateLabel();
+    }
+
+    private refreshGateLabel() {
+      const me = players.find(p => p.id === selfId);
+      const gate = !following && nearbyGate(world, me);
+      if (gate && this.gateLabel && this.gateMarks.has(`${gate.x},${gate.y}:${gateArrow(gate)}`)) {
+        const pos = centerTile(gate);
+        const label = `${gateArrow(gate)} ${gate.returning ? 'NÁVRAT' : 'BRÁNA'}`;
+        if (this.gateLabel.text !== label) this.gateLabel.setText(label);
+        this.gateLabel.setPosition(pos.x, pos.y + size * .5).setVisible(true);
+      } else this.gateLabel?.setVisible(false);
     }
 
     drawCivilization() {
@@ -171,7 +209,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       if (parent.dataset.cameraY !== screenY) parent.dataset.cameraY = screenY;
     }
 
-    refreshCamera() { if (this.ready) this.onResize(); }
+    refreshCamera() { if (this.ready) { this.onResize(); this.refreshGateLabel(); } }
 
     refreshActors() {
       if (!this.ready) return;
@@ -217,6 +255,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         }
         if (mine) this.own = info;
       }
+      this.refreshGateLabel();
     }
   }
 

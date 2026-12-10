@@ -139,3 +139,12 @@ shodly na 27 blocích a třikrát musely zopakovat krok při přípravě oblasti
 0,0027/0,0045 ms. Cache nejvýš 12 bloků, žádné soubory s terénem.
 Jednorázový vzorek není příslibem zrychlení. Reprodukce:
 `python tools/benchmark_infinite.py --help` (porovnávej baseline `c81dc1ba`).
+
+## Návrat z pomezí
+
+Na starší území se vrátíš ze sloupce **Nová poloha** výše opačným krokem:
+`(-1,11)` doprava, `(14,-1)` dolů, `(76,64)` nahoru nebo `(128,60)` doleva.
+Z oblasti Evolution se do Genesis vrátíš z `(64,11)` doleva na `(62,11)`.
+Přímo na herním políčku je kontrastní šipka; při přiblížení se ukáže také štítek **NÁVRAT** nebo **BRÁNA**.
+Přehled světa zobrazuje souřadnice a směr návratu a značí brány v už zobrazených
+oblastech. Atlas neukazuje trasu ani nepřesouvá hráče.

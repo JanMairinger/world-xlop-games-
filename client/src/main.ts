@@ -1,3 +1,4 @@
+import { gateText, nearbyGate } from './gates';
 import './style.css';
 import { mountCivilization } from './civilization';
 import { mountImagination } from './imagination';
@@ -167,20 +168,19 @@ function updateRegionUI() {
   gameCanvas.dataset.regionId = region?.regionId ?? region?.id ?? '';
   const editable = inside && !following && account && region?.discovered && !region.name
     ? (region.regionId ?? region.id) : '';
-  const exit = who && map?.gateways?.find(g => Math.abs(g.x - who.x) + Math.abs(g.y - who.y) <= 5);
+  const exit = nearbyGate(map, who);
+  const showReturn = !!(who && map?.genesis && !inVillage);
   if (exit) {
-    const direction = exit.dx === 1 ? 'na východ' : exit.dx === -1 ? 'na západ' : exit.dy === 1 ? 'na jih' : 'na sever';
-    genesisHint.textContent = `Průchod na souřadnicích X ${exit.x} / Y ${exit.y}. Udělej krok ${direction}.`;
-  } else if (map?.gateway) {
-    genesisHint.textContent = inVillage ? 'Brána z vesnice je na východě (X 29 / Y 11).'
-      : `Průchod do nových krajů: X ${map.gateway.x} / Y ${map.gateway.y}. Jdi na východ.`;
+    genesisHint.textContent = `${exit.returning ? 'Návrat' : 'Průchod'} · ${exit.road}: ${gateText(exit)}.`;
+  } else if (showReturn) {
+    genesisHint.textContent = 'Zpět ke Gemmě? Souřadnice bran hledej v Přehledu světa.';
   } else genesisHint.textContent = 'Brána z vesnice je na východě (X 29 / Y 11).';
   if (namingRegion !== editable) {
     namingRegion = editable;
     regionName.value = '';
   }
   regionForm.hidden = !editable;
-  genesisHint.hidden = !(inside && !following && (exit || inVillage || (map?.gateway && who && who.x >= 50 && who.x < 64)));
+  genesisHint.hidden = !(inside && !following && (exit || inVillage || showReturn));
   const proposal = editable && region?.suggestedName ? 'Návrh AI: ' + region.suggestedName : '';
   regionProposal.hidden = !proposal;
   if (regionProposal.textContent !== proposal) regionProposal.textContent = proposal;

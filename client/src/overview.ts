@@ -1,3 +1,4 @@
+import { gateText, worldGates } from './gates';
 import { biomeLabels, mapBounds, overviewFits, type Biome, type OverviewRegion, type Player, type Point, type World } from './protocol';
 
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -20,6 +21,8 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
   const list = dialog.querySelector<HTMLOListElement>('ol')!;
   const follow = dialog.querySelector<HTMLButtonElement>('[data-testid=overview-follow]')!;
   const legend = dialog.querySelector<HTMLElement>('[data-testid=overview-scale]')!;
+  const gateSection = dialog.querySelector<HTMLElement>('[data-testid=overview-gates]')!;
+  const gateList = gateSection.querySelector('ul')!;
   let world: World | undefined;
   let regions: OverviewRegion[] = [], players: Player[] = [], self = '', followed = '';
   let zoom = 1, center: Point = { x: 0, y: 0 };
@@ -50,6 +53,25 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
       const li = document.createElement('li');
       li.textContent = `${label} · ${r.width} × ${r.height}`;
       names.push(li);
+    }
+    const returns = worldGates(world).filter(g => g.returning);
+    gateSection.hidden = !returns.length;
+    gateList.replaceChildren(...returns.map(gate => {
+      const row = document.createElement('li');
+      row.textContent = `${gate.road}: ${gateText(gate)} → X ${gate.toX} / Y ${gate.toY}`;
+      return row;
+    }));
+    for (const g of returns) {
+      // Only draw over tiles in the currently disclosed atlas; the gate
+      // coordinates themselves are already published in the welcome packet.
+      if (!tiles.some(r => g.x >= r.x && g.x < r.x + r.width && g.y >= r.y && g.y < r.y + r.height)) continue;
+      const gx = g.x + .5, gy = g.y + .5;
+      const marker = svg('path', {
+        d: `M ${gx} ${gy-1.6} l 1.6 1.6 -1.6 1.6 -1.6 -1.6 z`,
+        fill: '#fff2aa', stroke: '#283045', 'stroke-width': '.4', 'data-return-gate': g.road,
+      });
+      marker.append(svg('title', {}, `${g.road}: ${gateText(g)}`));
+      shapes.push(marker);
     }
     for (const p of players) {
       if (p.id !== self && p.kind !== 'ai') continue;
