@@ -3,6 +3,7 @@ import './style.css';
 import { mountCivilization } from './civilization';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
+import { mountGameMode, type Direction as LocalDirection } from './game-mode';
 import { mountOverview } from './overview';
 import { mountProfile, savedProfile, type Profile } from './profile';
 import { biomeLabels, parsePacket, regionFits, type ActorKind, type LifeState, type OverviewRegion, type Player, type Point, type Region, type World } from './protocol';
@@ -72,7 +73,6 @@ function savedAccountMode() {
 }
 type Guest = { nickname: string; token?: string };
 type Status = 'offline' | 'joining' | 'online' | 'reconnecting';
-type LocalDirection = 'left' | 'right' | 'up' | 'down';
 const steps: Record<LocalDirection, Point> = {
   left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, up: { x: 0, y: -1 }, down: { x: 0, y: 1 },
 };
@@ -86,6 +86,46 @@ let board: Board | undefined, map: World | undefined, self = '';
 let holdTimer = 0;
 let lastMove = -Infinity;
 const heldKeys = new Map<string, LocalDirection>();
+const gameMode = mountGameMode({
+  canvas: gameCanvas, stop: stopMoving, action: modeAction,
+  steer(direction) { if (direction) makeHold(direction); else stopHold(); },
+});
+const actionLabel = node('#mode-action-label');
+const actionButton = node<HTMLButtonElement>('[data-testid=mode-action]');
+const civilizationPanel = node<HTMLElement>('[data-testid=civilization-panel]');
+const pickups = node('[data-testid=civilization-objects]');
+const buildings = node('[data-testid=civilization-building-list]');
+
+function nearbyAction() {
+  const readyItems = pickups.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+  const readyBuildings = buildings.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+  const pickup = readyItems[0], building = readyBuildings[0];
+  const me = currentPlayers.find(p => p.id === self);
+  const near = (p: Point) => !!me && Math.abs(me.x - p.x) + Math.abs(me.y - p.y) <= 1;
+  if (readyBuildings.length + readyItems.length > 1) return { label: 'Prozkoumat', run: gameMode.showInventory };
+  if (pickup) return { label: 'Sebrat', run: () => pickup.click() };
+  if (building) return { label: 'Prohlédnout', run: () => { gameMode.showInventory(); building.click(); } };
+  if (map && near(map.sign)) return { label: 'Cedule', run: () => lore('sign') };
+  if (map && near(map.mayor)) return { label: 'Pověst', run: () => lore('mayor') };
+  return undefined;
+}
+
+function refreshModeAction() {
+  if (state !== 'online') return;
+  const target = nearbyAction();
+  const label = target?.label ?? 'Akce';
+  if (actionLabel.textContent !== label) actionLabel.textContent = label;
+  actionButton.setAttribute('aria-label', target ? label + ' v okolí' : 'Akce v okolí');
+  actionButton.disabled = !target;
+}
+
+function modeAction() {
+  if (state === 'online' && !document.querySelector('dialog[open]')) nearbyAction()?.run();
+}
+
+// Only observe the existing panel's changes, not the canvas or game frames.
+const actionObserver = new MutationObserver(refreshModeAction);
+actionObserver.observe(civilizationPanel, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'disabled'] });
 
 function setStatus(next: Status) {
   state = next;
@@ -106,13 +146,17 @@ function setStatus(next: Status) {
   actions.hidden = !online;
   keyboardHint.hidden = !online;
   touchPad.hidden = !online;
+  gameMode.status(next);
+  gameMode.feedback(next === 'reconnecting' ? 'Obnovuji spojení…' : '');
   if (!online) { stopMoving(); setFollowing(''); }
+  refreshModeAction();
   updateRegionUI();
 }
 
 function notice(message = '') {
   feedback.textContent = message;
   feedback.hidden = !message;
+  gameMode.feedback(message);
 }
 
 function readGuest(): Guest | undefined {
@@ -165,6 +209,8 @@ function updateRegionUI() {
   const label = !inside ? '' : inVillage ? map?.name ?? 'Gemma Village' :
     region?.name ?? (region?.discovered ? (region.biome ? biomeLabels[region.biome] : 'Objevená oblast bez názvu') : 'Neprozkoumaná oblast');
   if (regionLocation.textContent !== label) regionLocation.textContent = label;
+  gameMode.location(label || map?.name || 'Gemma Village', coords.textContent ?? '');
+  refreshModeAction();
   gameCanvas.dataset.regionId = region?.regionId ?? region?.id ?? '';
   const editable = inside && !following && account && region?.discovered && !region.name
     ? (region.regionId ?? region.id) : '';
@@ -249,6 +295,8 @@ function showPlayers(players: Player[]) {
   gameCanvas.dataset.players = JSON.stringify(actual);
   gameCanvas.dataset.selfId = self;
   if (me) {
+    if (feedback.textContent === 'Nový kraj se připravuje. Zkus stejný krok za chvilku.' &&
+        (gameCanvas.dataset.x !== String(me.x) || gameCanvas.dataset.y !== String(me.y))) notice();
     gameCanvas.dataset.x = String(me.x);
     gameCanvas.dataset.y = String(me.y);
     coords.textContent = 'X ' + String(me.x).padStart(2, '0') + ' / Y ' + String(me.y).padStart(2, '0');
@@ -588,7 +636,8 @@ chatForm.addEventListener('submit', event => {
 
 const repeatMs = 180;
 function step(direction: LocalDirection, pulse = false) {
-  if (state !== 'online' || document.querySelector('dialog[open]')) return;
+  if (state !== 'online' || gameMode.blocksMove() || document.querySelector('dialog[open]') ||
+      (gameMode.active() && document.activeElement?.matches('input, textarea, select, [contenteditable=true]'))) return;
   // Do not accelerate by alternating devices or holding several keys.
   const now = performance.now();
   if (now - lastMove < (pulse ? 150 : 135)) return;
@@ -610,13 +659,15 @@ function stopHold() {
 function stopMoving() {
   stopHold();
   heldKeys.clear();
+  gameMode.stopJoystick();
 }
 window.addEventListener('blur', stopMoving);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopMoving(); });
 window.addEventListener('keydown', event => {
   const direction = keys[event.code];
   const target = event.target as HTMLElement | null;
-  if (!direction || state !== 'online' || document.querySelector('dialog[open]') || event.altKey || event.ctrlKey ||
+  if (!direction || state !== 'online' || gameMode.blocksMove() || gameMode.hasPointer() ||
+    document.querySelector('dialog[open]') || event.altKey || event.ctrlKey ||
     event.metaKey || target?.matches('input, textarea, select, [contenteditable=true]')) return;
   event.preventDefault();
   if (event.repeat || heldKeys.has(event.code)) return;
@@ -634,7 +685,7 @@ window.addEventListener('keyup', event => {
 for (const direction of Object.keys(steps) as LocalDirection[]) {
   const button = node<HTMLButtonElement>('[data-testid=move-' + direction + ']');
   button.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (gameMode.active() || !event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     button.setPointerCapture(event.pointerId);
     makeHold(direction);
   });

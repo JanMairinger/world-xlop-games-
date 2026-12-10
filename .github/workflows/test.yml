@@ -84,8 +84,14 @@ jobs:
           umask 077
           find backend client shared -type d -exec chmod 0700 {} +
           find backend client shared -type f -exec chmod 0600 {} +
-          printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
-          docker compose up --build --detach --wait
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_GENESIS_SEED=fixture\n' "$(openssl rand -hex 24)" > .env
+          docker compose build
+          docker compose up --detach --wait db
+          # The northern settlement's contents depend on both seed and world ID.
+          # Reuse the production schema in an untouched, disposable database.
+          docker compose run --rm --no-deps -T -e XLOP_EMPTY_BROWSER_FIXTURE=1 api \
+            python - < e2e/seed_browser_world.py
+          docker compose up --detach --wait
           curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:4173/health
       - name: Start a second independent world
         run: |
