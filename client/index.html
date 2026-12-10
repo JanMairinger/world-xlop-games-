@@ -2,7 +2,7 @@
 <html lang="cs">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#111522" />
     <meta name="description" content="XLOP WORLD, živá fantazie lokální AI. Vstupte do podivuhodné Gemma Village." />
     <title>XLOP WORLD · Gemma Village</title>
@@ -39,6 +39,7 @@
             <button type="button" class="secondary overview-open" data-testid="open-overview" hidden>Přehled světa</button>
             <span class="coords" id="coords">··· / ···</span>
           </header>
+          <div class="game-stage">
           <div class="game-canvas" id="game-canvas" data-testid="game-canvas" aria-label="Mapa Gemma Village" tabindex="0">
             <div class="landing" id="landing">
               <svg viewBox="0 0 112 72" aria-hidden="true" class="portal">
@@ -55,7 +56,52 @@
               <p>Místo, které malý model Gemma vymyslel omylem. A teď do něj můžeš vstoupit.</p>
             </div>
           </div>
+          <button type="button" class="secondary retro-toggle" data-retro-toggle="normal" data-testid="retro-toggle" aria-pressed="false" hidden>3D Adventure (experimentální)</button>
+          <p id="retro-feedback" class="retro-feedback" role="status" hidden></p>
+          <span id="retro-compass" class="retro-compass" aria-label="Směr pohledu" hidden>S</span>
+          <span id="retro-crosshair" class="retro-crosshair" aria-hidden="true" hidden>+</span>
+          <button type="button" class="secondary mode-expand" data-testid="mode-enter" hidden><span aria-hidden="true">⛶</span> Celá obrazovka</button>
+          <div class="mode-hud" id="mode-hud" hidden>
+            <div class="mode-top">
+              <div class="mode-location">
+                <strong id="mode-location">Gemma Village</strong>
+                <span id="mode-position"></span>
+              </div>
+              <nav class="mode-menu" aria-label="Herní nabídka">
+                <button type="button" class="secondary" data-testid="mode-map">Mapa</button>
+                <button type="button" class="secondary" data-testid="mode-inventory" aria-controls="mode-inventory-panel" aria-expanded="false">Batoh</button>
+                <button type="button" class="secondary" data-testid="mode-chat" aria-controls="mode-chat-panel" aria-expanded="false">Chat</button>
+                <button type="button" class="secondary" data-testid="mode-tools" aria-controls="mode-world-tools" aria-expanded="false">Více</button>
+                <button type="button" class="secondary retro-hud-toggle" data-retro-toggle="hud" data-testid="retro-hud-toggle" aria-pressed="false" hidden>3D</button>
+                <button type="button" class="secondary mode-exit" data-testid="mode-exit" aria-label="Ukončit celou obrazovku"><span aria-hidden="true">✕</span></button>
+              </nav>
+            </div>
+            <div class="mode-messages" role="status">
+              <p id="mode-rotate" hidden>Otoč zařízení na šířku, uvidíš víc ze světa.</p>
+              <p id="mode-feedback" hidden></p>
+            </div>
+            <div class="mode-joystick" id="mode-joystick" data-testid="mode-joystick" role="group" aria-label="Virtuální joystick">
+              <span class="mode-stick-cross" aria-hidden="true"></span>
+              <span class="mode-knob" id="mode-knob" aria-hidden="true"></span>
+            </div>
+            <button type="button" class="secondary mode-action" data-testid="mode-action" aria-label="Akce v okolí"><span aria-hidden="true">✦</span><span id="mode-action-label">Akce</span></button>
+            <p class="mode-key-hint" aria-hidden="true">WASD / ŠIPKY · E AKCE · ESC ZPĚT</p>
+            <p class="mode-key-hint retro-key-hint" aria-hidden="true">WASD · MYŠ / ← → ROZHLED · E AKCE</p>
+          </div>
+          </div>
+          <div id="mode-world-tools">
+            <div class="mode-local-nav" hidden>
+              <button type="button" class="secondary" data-mode-proxy="open-profile">Profil</button>
+              <button type="button" class="secondary" data-mode-proxy="open-ai-dialogue">Rozhovory AI</button>
+              <button type="button" class="secondary" data-mode-proxy="open-worldbook">Kniha světa</button>
+            </div>
           <div class="game-toolbar">
+            <label class="retro-quality" hidden>3D grafika
+              <select id="retro-quality" data-testid="retro-quality">
+                <option value="low">Nízká · 30 FPS</option>
+                <option value="normal">Normální · 60 FPS</option>
+              </select>
+            </label>
             <div class="local-interactions" id="local-interactions" hidden>
               <button type="button" class="secondary" data-testid="interact-sign"><span aria-hidden="true">⚑</span> Cedule</button>
               <button type="button" class="secondary" data-testid="interact-mayor"><span aria-hidden="true">✦</span> <span data-testid="mayor-label">Pověst starostky</span></button>
@@ -81,6 +127,9 @@
             <button type="button" class="direction" data-testid="move-down" aria-label="Dolů">↓</button>
             <button type="button" class="direction" data-testid="move-right" aria-label="Doprava">→</button>
           </div>
+          </div>
+          <div id="mode-inventory-panel">
+            <p class="mode-no-inventory">Batoh je zatím nedostupný. Předměty najdeš v osadách na pomezí.</p>
           <details class="civilization-panel" data-testid="civilization-panel" hidden>
             <summary data-testid="civilization-title">Předměty a inventář</summary>
             <p class="civilization-note" data-testid="civilization-place"></p>
@@ -94,6 +143,7 @@
             </div>
             <p class="civilization-note" role="status" data-testid="civilization-feedback"></p>
           </details>
+          </div>
         </section>
         <aside aria-label="Hráči a chat">
           <section class="panel session">
@@ -116,7 +166,7 @@
             </div>
             <p id="feedback" data-testid="feedback" class="feedback" role="alert" hidden></p>
           </section>
-          <section class="panel chat" aria-labelledby="chat-title">
+          <section id="mode-chat-panel" class="panel chat" aria-labelledby="chat-title">
             <div class="chat-head">
               <p class="eyebrow">02 / SPOJENÍ</p>
               <div class="chat-heading">
@@ -154,6 +204,11 @@
         <button type="button" class="secondary" data-testid="overview-follow" hidden></button>
       </div>
       <p class="region-note">Atlas nezobrazuje dosud neobjevený terén. Mapu můžeš posouvat tažením.</p>
+      <section data-testid="overview-gates" hidden aria-labelledby="overview-gates-title">
+        <h3 id="overview-gates-title">◆ Brány pro návrat</h3>
+        <p class="profile-note">Brána funguje z přesného pole a jen uvedeným směrem. Atlas neukazuje trasu ani nepřesouvá postavu.</p>
+        <ul class="overview-regions"></ul>
+      </section>
       <ol class="overview-regions" aria-label="Objevené oblasti"></ol>
     </dialog>
     <dialog id="lore-dialog" aria-labelledby="lore-title">

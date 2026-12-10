@@ -1,5 +1,10 @@
 # Změny XLOP WORLD
 
+## Připravované: Retro 3D Adventure (prototyp fáze A, návrh 0.8.0)
+
+- Volitelný pohled z první osoby v Gemma Village. Hráči v 2D a 3D sdílejí svět, pozici, chat a AI. Za hranicemi vesnice zůstává 2D.
+- [Ovládání, testy, měření a návrat](docs/RETRO-3D-ADVENTURE.md).
+
 ## 0.7.0 – prototyp autonomní stavby (nevydáno)
 
 - Povolený AI společník může sám zvolit dům či studnu v existující osadě pomezí. Stavba je skutečná a trvalá, zaznamenaná v kronice. [Nastavení a návrat](docs/AUTONOMOUS-BUILDING-0.7.0.md).
