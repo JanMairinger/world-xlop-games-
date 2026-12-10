@@ -32,7 +32,7 @@ def north_route():
 STEPS = (("ArrowRight", 1, 0), ("ArrowLeft", -1, 0), ("ArrowDown", 0, 1), ("ArrowUp", 0, -1))
 
 
-def reach_collectible(page, terrain, target, region_origin):
+def reach_collectible(page, terrain, target, region_origin, reach=1):
     board = game(page)
     board.focus()
     start = (int(board.get_attribute('data-x')), int(board.get_attribute('data-y')))
@@ -55,7 +55,7 @@ def reach_collectible(page, terrain, target, region_origin):
         route = None
         while pending:
             point, path = pending.popleft()
-            if distance(point) <= 1:
+            if distance(point) <= reach:
                 route = path
                 break
             for key, dx, dy in STEPS:
@@ -74,7 +74,7 @@ def reach_collectible(page, terrain, target, region_origin):
             expect_pos(page, *point)
             page.wait_for_timeout(145)
             start = point
-        if distance(start) <= 1:
+        if distance(start) <= reach:
             return
     raise AssertionError(f"Collectible unreachable from {start}: {target}")
 
@@ -155,3 +155,10 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 guest.get_by_test_id("overview-zoom-in").tap()
                 expect(atlas).to_have_attribute("data-zoom", "1.5")
                 guest.get_by_test_id("overview-dialog").screenshot(path=OUT / "infinite-atlas-320.png")
+                reach_collectible(scout, terrain, (14, -1), (0, -32), reach=0)
+                expect(scout.get_by_test_id("genesis-hint")).to_have_text(
+                    "Návrat · Severní brána: X 14 / Y -1, krok dolů."
+                )
+                scout.keyboard.press("ArrowDown")
+                expect_pos(scout, 14, 1)
+                expect(scout.get_by_test_id("region-location")).to_have_text("Gemma Village")

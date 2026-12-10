@@ -96,11 +96,18 @@ def exercise(browser, width):
     expect(board).to_have_attribute("data-x", "-1")
     expect(board).to_have_attribute("data-region-id", "west")
     expect(title).to_have_text("Západní kraj")
+    expect(page.get_by_test_id("genesis-hint")).to_have_text(
+        "Návrat · Západní brána: X -1 / Y 11, krok doprava."
+    )
     expect(board).to_have_attribute("data-camera-x", re.compile(r"^-[1-9]\d*$"))
     overview.click()
     atlas = page.get_by_test_id("overview-map")
     expect(atlas).to_have_attribute("viewBox", "-64 -64 256 192")
     expect(atlas.locator('[data-area="west"]')).to_have_attribute("x", "-32")
+    expect(atlas.locator('[data-return-gate="Západní brána"]')).to_have_count(1)
+    expect(page.get_by_test_id("overview-gates")).to_contain_text("X -1 / Y 11, krok doprava")
+    expect(page.get_by_test_id("overview-gates")).to_contain_text("X 64 / Y 11, krok doleva")
+
     expect(atlas.locator('[data-kind="self"]')).to_have_attribute("cx", "-0.5")
     page.get_by_test_id("overview-zoom-in").click()
     expect(atlas).to_have_attribute("data-zoom", "1.5")
