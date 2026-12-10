@@ -148,6 +148,11 @@ def _validate_v2_proposal(data, request_id, mode, context, *, allow_evolution=Fa
     from .imagination import safe_content
     cleaned = {"type": "lore", "category": a["category"],
                "title": safe_content(a["title"], 60), "text": safe_content(a["text"], 360)}
+    if context.get("civilization") and (
+        len(cleaned["title"]) > 36 or len(cleaned["text"]) > 180
+        or not cleaned["text"].endswith((".", "!", "?"))
+    ):
+        raise ValueError("Incomplete civilization idea")
     optional = a.get("evolution")
     if evolution and isinstance(optional, dict) and set(optional) == {"kind", "text"}:
         kind = optional["kind"]

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from test_imagination_wire import BASIC
-from xlop_bridge import _wire_packet, propose
+from xlop_bridge import IDLE, _wire_packet, propose, validated_action
 
 
 def packet(value, *, version=3, **other):
@@ -25,7 +25,7 @@ class CivilizationWire(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(_wire_packet(packet(idea, evolution=True), 3))
 
     async def test_ollama_prompt_and_shape_for_both_concepts(self):
-        for kind, word in (("object", "předmět"), ("settlement", "osadu")):
+        for kind, word in (("object", "předmět"), ("settlement", "osada")):
             idea = {"kind": kind, "biome": "snow", "scale": "town"}
             story = {"title": "Tichý zvon", "text": "Mohl by přivítat poutníky v závěji."}
             context = _wire_packet(packet(idea), 3)[2]
@@ -33,8 +33,9 @@ class CivilizationWire(unittest.IsolatedAsyncioTestCase):
             with patch("xlop_bridge.json_post", return_value=(200, {"response": json.dumps(story)})) as post:
                 action = await propose(context, "ollama", "http://127.0.0.1:11434", "gemma3:1b", None, focus="lore")
             self.assertEqual(action, expected)
+            self.assertEqual(validated_action(json.dumps(expected | {"text": "Nedokončený úryvek"}), context), IDLE)
             payload = post.call_args.args[1]
-            self.assertIn(word, payload["prompt"])
+            self.assertIn(word, payload["prompt"].lower())
             self.assertIn("sníh", payload["prompt"])
             self.assertNotIn(BASIC["personality"], payload["prompt"])
             self.assertEqual(set(payload["format"]["properties"]), {"title", "text"})
