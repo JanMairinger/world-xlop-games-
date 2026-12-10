@@ -81,6 +81,15 @@
             <button type="button" class="direction" data-testid="move-down" aria-label="Dolů">↓</button>
             <button type="button" class="direction" data-testid="move-right" aria-label="Doprava">→</button>
           </div>
+          <details class="civilization-panel" data-testid="civilization-panel" hidden>
+            <summary data-testid="civilization-title">Předměty a inventář</summary>
+            <p class="civilization-note" data-testid="civilization-place"></p>
+            <div class="civilization-lists">
+              <div><h3>V okolí</h3><ul data-testid="civilization-objects"></ul></div>
+              <div><h3>Inventář</h3><ul data-testid="civilization-inventory"></ul></div>
+            </div>
+            <p class="civilization-note" role="status" data-testid="civilization-feedback"></p>
+          </details>
         </section>
         <aside aria-label="Hráči a chat">
           <section class="panel session">

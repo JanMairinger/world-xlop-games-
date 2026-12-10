@@ -86,6 +86,9 @@ class Peer:
     evolution: bool = False
     infinite: bool = False
     infinite_chunks: dict = field(default_factory=dict)
+    civilization: bool = False
+    civilization_inventory: list = field(default_factory=list)
+    civilization_at: deque[float] = field(default_factory=deque)
     followed: str | None = None
     evolution_chunks: dict = field(default_factory=dict)
     regions: dict = field(default_factory=dict)
@@ -113,7 +116,8 @@ def within_window(history: deque[float], now: float, limit: int, window: float) 
 
 
 class Hub:
-    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None) -> None:
+    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None, civilization=None) -> None:
+        self.civilization = civilization
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
@@ -408,6 +412,8 @@ class Hub:
                 await self.move(peer, data)
             elif kind == "chat":
                 self.chat(peer, data)
+            elif kind in {"civilization_pickup", "civilization_drop"} and peer.civilization:
+                await self.civilization_action(peer, data, cookie)
             elif kind == "name_region":
                 await self.name_region(peer, data, cookie)
             elif kind == "follow_region" and peer.evolution:
@@ -422,13 +428,59 @@ class Hub:
             else:
                 peer.error("unknown_message", "Unsupported message type.")
 
+    async def sync_civilization(self, peer, *, admit=False, broadcast=False, request_id=None):
+        if not peer.civilization:
+            return
+        state = await self.civilization.view(peer.player, admit=admit)
+        peer.civilization_inventory = state["inventory"]
+        peer.send({**state, "request_id": request_id} if request_id else state)
+        if broadcast and state["region"] is not None:
+            for other in self.connected.values():
+                if other is peer or not other.civilization or not other.player:
+                    continue
+                region = self.civilization.engine.region_at(other.player.x, other.player.y)
+                if region and region.id == state["region"]:
+                    other.send({**state, "inventory": other.civilization_inventory})
+
+    async def civilization_action(self, peer, data, cookie):
+        if not within_window(peer.civilization_at, self.clock(), 8, 10.0):
+            peer.error("object_rate", "Zkus to za chvíli.")
+            return
+        player = peer.player
+        if player.kind != "human" or not cookie or cookie != peer.token:
+            peer.error("object_auth", "Pouze pro přihlášené hráče.")
+            return
+        account = await self.identity.resolve(cookie)
+        if not account or account["id"] != player.id or self.connected.get(player.id) is not peer:
+            peer.error("object_auth", "Přihlášení už není platné.")
+            return
+        error = await self.civilization.change(player, data)
+        if error:
+            peer.error(error, {
+                "invalid_object": "Neplatná akce s předmětem.",
+                "object_auth": "Přihlášení už není platné.",
+                "object_distance": "Předmět není na dosah nebo už byl sebrán.",
+                "object_region": "Předměty lze položit nebo sebrat jen v nové osadě.",
+                "object_rate": "Zkus to za chvíli.",
+                "object_budget": "Deník světa dosáhl limitu. Správce musí připravit archivaci.",
+                "object_capacity": "Inventář nebo prostor osady je plný.",
+                "object_missing": "Tento předmět nemáš.",
+            }[error])
+            return
+        await self.sync_civilization(peer, broadcast=True, request_id=data["request_id"])
+
     async def join(self, peer: Peer, data: dict[str, Any], cookie: str | None = None) -> None:
         peer.genesis = False
         peer.evolution = False
         peer.infinite = False
+        peer.civilization = False
+        wants_civilization = data.get("civilization") is True
+        if wants_civilization:
+            data = {key: value for key, value in data.items() if key != "civilization"}
         if data.get("infinite") is True:
             peer.infinite = self.infinite is not None and data.get("evolution") is True and data.get("genesis") is True
             data = {key: value for key, value in data.items() if key != "infinite"}
+        peer.civilization = wants_civilization and peer.infinite and self.civilization is not None
         if data.get("evolution") is True:
             peer.evolution = self.frontier is not None and data.get("genesis") is True
             data = {key: value for key, value in data.items() if key != "evolution"}
@@ -518,6 +570,7 @@ class Hub:
         if peer.infinite:
             await self.infinite.arrived(player, player.x, player.y, reconcile=True)
             self.infinite.sync(peer)
+        await self.sync_civilization(peer, admit=True, broadcast=True)
         if peer.evolution:
             self.frontier.send_overview(peer)
             self.frontier.sync(peer)
@@ -574,6 +627,9 @@ class Hub:
         peer.player = new
         if peer.infinite:
             self.infinite.sync(peer)
+        if peer.civilization and (self.civilization.engine.region_at(old.x, old.y)
+                                  != self.civilization.engine.region_at(new.x, new.y)):
+            await self.sync_civilization(peer, admit=True, broadcast=True)
         if self.frontier:
             self.frontier.sync_actor(new.id)
         self.broadcast_players()
@@ -679,7 +735,7 @@ def create_app(
         world = load_world(map_path or Path(os.getenv("WORLD_PATH", DEFAULT_WORLD_PATH)))
         if configured_store is None:
             raise RuntimeError("DATABASE_URL is required")
-        genesis_state = evolution_state = infinite_state = None
+        genesis_state = evolution_state = infinite_state = civilization = None
         try:
             await configured_store.initialize(world)
             if identity is not None:
@@ -719,13 +775,16 @@ def create_app(
                                                    region_cap=int(os.getenv("WORLD_INFINITE_CAP", "32")))
                     await infinite_state.initialize()
                     world = world.with_infinite(infinite_engine)
+                    from .civilization import Civilization
+                    civilization = Civilization(infinite_state)
+                    await civilization.initialize()
                 await imagination.initialize()
                 await life.initialize(world, genesis_state)
 
                 companion.world_name = world.data["name"]
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
-        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state)
+        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state, civilization)
         try:
             yield
         finally:

@@ -1,11 +1,16 @@
 # Změny XLOP WORLD
 
+## 0.6.0 – Infinite Civilization, fáze B (první hratelný základ)
+
+- V novém pomezí vznikají trvalé osady s cestami, domy, studněmi a dalšími orientačními body. Staré mapy se nemění.
+- Registrovaní hráči mohou prohlížet, sbírat a pokládat předměty. Inventář a pravdivé záznamy o akcích přežijí restart; hosté mohou pouze pozorovat.
+- Provozní omezení, testy a návrat popisuje [návod k fázi B](docs/CIVILIZATION-0.6.0.md).
+
 ## 0.6.0 – Infinite Civilization, fáze A
 
 - Svět za čtyřmi průchody roste postupně do nových oblastí se zápornými i kladnými souřadnicemi. Původní mapy, DNA a data zůstávají stejné.
 - Nový klient vykresluje malé bloky kolem hráče a atlas zobrazuje jen objevené oblasti. Hlavička s názvem Lumiflora je čitelná i na 320 px.
 - Nové pomezí má trvalé DNA, názvy, návštěvy a pozice. Limit růstu i místní model jsou volitelné provozní volby.
-- Fáze B (osady, stavby, předměty a inventář) zatím není implementovaná.
 
 
 ## 0.5.0 – Genesis Evolution

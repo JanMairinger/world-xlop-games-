@@ -1,5 +1,6 @@
 """Desktop and 320 px phone through the same authoritative signed world."""
 from collections import deque
+import json
 import re
 import unittest
 
@@ -28,6 +29,54 @@ def north_route():
     raise AssertionError("Original village lost its north gate")
 
 
+STEPS = (("ArrowRight", 1, 0), ("ArrowLeft", -1, 0), ("ArrowDown", 0, 1), ("ArrowUp", 0, -1))
+
+
+def reach_collectible(page, terrain, target, region_origin):
+    start = (14, -1)
+    # The portal crossing was also a move; let the authoritative 125 ms interval elapse.
+    page.wait_for_timeout(160)
+    explored = set()
+    left, top = region_origin
+
+    def inside(point):
+        x, y = point
+        return left <= x < left + 32 and top <= y < top + 32
+
+    def distance(point):
+        return abs(point[0]-target[0]) + abs(point[1]-target[1])
+
+    for _ in range(16):
+        pending = deque([(start, ())])
+        visited = {start}
+        frontiers = []
+        route = None
+        while pending:
+            point, path = pending.popleft()
+            if distance(point) <= 1:
+                route = path
+                break
+            for key, dx, dy in STEPS:
+                near = (point[0]+dx, point[1]+dy)
+                if inside(near) and near not in terrain and point not in explored and path:
+                    frontiers.append((distance(point), len(path), point, path))
+                if near not in visited and terrain.get(near) in (".", "="):
+                    visited.add(near)
+                    pending.append((near, (*path, (key, near))))
+        if route is None:
+            assert frontiers, (start, target, terrain.keys())
+            _, _, frontier, route = min(frontiers)
+            explored.add(frontier)
+        for key, point in route:
+            page.keyboard.press(key)
+            expect_pos(page, *point)
+            page.wait_for_timeout(145)
+            start = point
+        if distance(start) <= 1:
+            return
+    raise AssertionError(f"Collectible unreachable from {start}: {target}")
+
+
 class InfiniteBrowserAcceptance(unittest.TestCase):
     def test_signed_world_reaches_north_and_shares_actual_320px_atlas(self):
         account = AccountClient()
@@ -38,6 +87,19 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 desktop = browser.new_context(viewport={"width": 1280, "height": 900}, has_touch=True)
                 phone = browser.new_context(viewport={"width": 320, "height": 800}, is_mobile=True,
                                             has_touch=True, device_scale_factor=1)
+                terrain, civ = {}, {}
+
+                def read_frame(payload):
+                    e = json.loads(payload)
+                    if e["type"] == "region" and e["region"].get("version") == 3:
+                        chunk = e["region"]
+                        terrain.update({(chunk["x"]+x, chunk["y"]+y): tile
+                                        for y, row in enumerate(chunk["tiles"]) for x, tile in enumerate(row)})
+                    elif e["type"] == "civilization":
+                        civ.update(e)
+
+                desktop.on("page", lambda page: page.on(
+                    "websocket", lambda socket: socket.on("framereceived", read_frame)))
                 scout = mobile_account(desktop, account, profile)
                 guest = phone.new_page()
                 join(guest, "Sever")
@@ -60,6 +122,23 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 expect(game(scout)).to_have_attribute("data-region-id", re.compile(r"^[0-9a-f]{64}$"))
                 region = game(scout).get_attribute("data-region-id")
                 expect(atlas.locator(f'[data-area="{region}"]')).to_have_attribute("y", "-32")
+                panel = scout.get_by_test_id("civilization-panel")
+                expect(panel).to_be_visible()
+                title = scout.get_by_test_id("civilization-title")
+                expect(title).to_contain_text("· Předměty")
+                assert civ["settlement"]["buildings"] and civ["objects"]
+                obj = civ["objects"][0]
+                reach_collectible(scout, terrain, (obj["x"], obj["y"]), (0, -32))
+                title.click()
+                button = panel.locator(f'[data-item-action="{obj["id"]}"]')
+                expect(button).to_be_enabled()
+                button.click()
+                inventory = scout.get_by_test_id("civilization-inventory")
+                expect(inventory).to_contain_text("×1")
+                panel.screenshot(path=OUT / "civilization-inventory-desktop.png")
+                inventory.get_by_role("button", name=re.compile("Položit")).click()
+                expect(inventory).to_contain_text("Inventář je prázdný.")
+                expect(button).to_be_enabled()
                 form = scout.get_by_test_id("region-name-form")
                 form.locator("#region-name").fill("Severní záře")
                 form.get_by_role("button", name="Uložit název").click()
