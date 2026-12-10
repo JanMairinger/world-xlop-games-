@@ -233,12 +233,27 @@ class BrowserAcceptance(unittest.TestCase):
         self.addCleanup(context.close)
         page = context.new_page()
         self.pages_for_evidence.append(("restart", page))
+        mobile = self.browser.new_context(
+            viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+        )
+        self.addCleanup(mobile.close)
+        other = mobile.new_page()
+        self.pages_for_evidence.append(("restart-mobile", other))
         name = join(page, "Cestovatel")
+        other_name = join(other, "Průzkumník")
         px, py = pos(page)
+        ox, oy = pos(other)
+        first_id, second_id = self_id(page), self_id(other)
+        self.assertNotEqual(first_id, second_id)
+        page.bring_to_front()
         game(page).focus()
         page.keyboard.press("ArrowRight")
         expect_pos(page, px + 1, py)
-        id_before = self_id(page)
+        expect_peer(other, first_id, (px + 1, py))
+        other.bring_to_front()
+        other.get_by_test_id("move-left").tap()
+        expect_pos(other, ox - 1, oy)
+        expect_peer(page, second_id, (ox - 1, oy))
 
         # Restart only the dedicated local API using the user/CI-specified command.
         subprocess.run(shlex.split(RESTART), check=True, timeout=90)
@@ -255,15 +270,22 @@ class BrowserAcceptance(unittest.TestCase):
             time.sleep(0.3)
         else:
             self.fail("API did not become healthy after restart")
-        # Reload rules out mistaking a stale canvas for a successful reconnection.
-        page.reload(wait_until="domcontentloaded")
-        expect(page.get_by_test_id("connection")).to_have_attribute(
-            "data-state", "online", timeout=25_000,
-        )
-        expect(game(page)).to_have_attribute("data-self-id", id_before)
-        expect_pos(page, px + 1, py)
-        roster = json.loads(game(page).get_attribute("data-players"))
-        self.assertTrue(any(p["id"] == id_before and p["nickname"] == name for p in roster))
+        # Reload both contexts: stale canvases cannot masquerade as restored sessions.
+        for tab, player, xy, nickname in (
+            (page, first_id, (px + 1, py), name),
+            (other, second_id, (ox - 1, oy), other_name),
+        ):
+            tab.bring_to_front()
+            tab.reload(wait_until="domcontentloaded")
+            expect(tab.get_by_test_id("connection")).to_have_attribute(
+                "data-state", "online", timeout=25_000,
+            )
+            expect(game(tab)).to_have_attribute("data-self-id", player)
+            expect_pos(tab, *xy)
+            roster = json.loads(game(tab).get_attribute("data-players"))
+            self.assertTrue(any(p["id"] == player and p["nickname"] == nickname for p in roster))
+        expect_peer(other, first_id, (px + 1, py))
+        expect_peer(page, second_id, (ox - 1, oy))
 
 
 class ProtocolAcceptance(unittest.TestCase):

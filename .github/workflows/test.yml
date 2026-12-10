@@ -100,6 +100,7 @@ jobs:
           docker compose -p xlop-world-independent --env-file .env.second up --build --detach --wait
           curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:4181/health
       - name: Configure a synthetic world administrator
+        id: fixture-ready
         run: |
           umask 077
           python e2e/seed_imagination.py .env.ci-admin.json >> .env
@@ -112,11 +113,13 @@ jobs:
           XLOP_E2E_ADMIN_FILE: .env.ci-admin.json
         run: python -m unittest discover -s e2e -v
       - name: Responsive Lumiflora header and signed atlas in Chromium
+        if: ${{ !cancelled() && steps.fixture-ready.outcome == 'success' }}
         env:
           WORLD_URL: http://127.0.0.1:4173
           WORLD_EVIDENCE_DIR: e2e/artifacts
         run: python client/tests/infinite_ui.py
       - name: Civilization panel on desktop and touch in Chromium
+        if: ${{ !cancelled() && steps.fixture-ready.outcome == 'success' }}
         env:
           WORLD_URL: http://127.0.0.1:4173
           WORLD_EVIDENCE_DIR: e2e/artifacts
