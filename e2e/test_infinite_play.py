@@ -151,7 +151,7 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 form = scout.get_by_test_id("region-name-form")
                 form.locator("#region-name").fill("Severní záře")
                 form.get_by_role("button", name="Uložit název").click()
-                expect(guest.get_by_test_id("overview-dialog").get_by_role("list")).to_contain_text("Severní záře")
+                expect(guest.get_by_test_id("overview-dialog").get_by_role("list", name="Objevené oblasti")).to_contain_text("Severní záře")
                 guest.get_by_test_id("overview-zoom-in").tap()
                 expect(atlas).to_have_attribute("data-zoom", "1.5")
                 guest.get_by_test_id("overview-dialog").screenshot(path=OUT / "infinite-atlas-320.png")
