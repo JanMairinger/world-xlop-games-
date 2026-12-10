@@ -1,6 +1,6 @@
 import type { Direction } from './game-mode';
 import type { Player, Point, World } from './protocol';
-import { inVillage, relativeDirection, settings, wrapHeading, type Quality } from './retro-model';
+import { clampPitch, inVillage, relativeDirection, settings, wrapHeading, type Quality } from './retro-model';
 import type { RetroRenderer } from './retro-renderer';
 
 const edit = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
@@ -17,14 +17,15 @@ export function mountRetro(options: {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-retro-toggle]')];
   const qualityControl = document.querySelector<HTMLSelectElement>('#retro-quality')!;
   const qualityLabel = document.querySelector<HTMLElement>('.retro-quality')!;
+  const reset = document.querySelector<HTMLButtonElement>('#retro-level')!;
   const compass = document.querySelector<HTMLElement>('#retro-compass')!;
   const crosshair = document.querySelector<HTMLElement>('#retro-crosshair')!;
   const observer = new ResizeObserver(() => queue());
   let world: World | undefined, players: readonly Player[] = [], self = '', avatar: Player | undefined;
   let following = false, online = false;
   let renderer: RetroRenderer | undefined, pending = false, generation = 0;
-  let pointer: number | undefined, lastPointer = 0, lockRequested = false;
-  let heading = 0, lastCompass = '';
+  let pointer: number | undefined, lastX = 0, lastY = 0, lockRequested = false;
+  let heading = 0, pitch = 0, lastCompass = '';
   let quality: Quality = matchMedia('(any-pointer: coarse)').matches ? 'low' : 'normal';
   let previous: Point | undefined, target: Point | undefined, position: Point | undefined;
   let travelStart = 0;
@@ -44,7 +45,7 @@ export function mountRetro(options: {
       button.textContent = button.dataset.retroToggle === 'hud' ? (renderer ? '2D' : '3D') : label;
       button.hidden = !online && !renderer;
     }
-    qualityLabel.hidden = !renderer;
+    qualityLabel.hidden = reset.hidden = !renderer;
     compass.hidden = crosshair.hidden = !renderer;
   }
 
@@ -67,7 +68,7 @@ export function mountRetro(options: {
       position = { x: previous.x + (target.x-previous.x)*t, y: previous.y + (target.y-previous.y)*t };
     } else { position = target; previous = undefined; }
     try {
-      renderer.render(position, heading, players, self, quality);
+      renderer.render(position, heading, pitch, players, self, quality);
       const cardinal = ['S', 'V', 'J', 'Z'][Math.round(heading * 2 / Math.PI) % 4];
       if (cardinal !== lastCompass) {
         compass.textContent = cardinal;
@@ -116,9 +117,19 @@ export function mountRetro(options: {
       !document.querySelector('dialog[open]') && !document.activeElement?.matches(edit);
   }
 
-  function turn(amount: number) {
-    if (!canLook()) return;
-    heading = wrapHeading(heading + amount);
+  function look(yaw: number, tilt: number) {
+    if (!canLook() || !Number.isFinite(yaw) || !Number.isFinite(tilt)) return;
+    const nextYaw = yaw ? wrapHeading(heading + yaw) : heading;
+    const nextPitch = clampPitch(pitch + tilt);
+    if (nextYaw === heading && nextPitch === pitch) return;
+    heading = nextYaw;
+    pitch = nextPitch;
+    queue();
+  }
+
+  function level() {
+    if (!renderer || !pitch) return;
+    pitch = 0;
     queue();
   }
 
@@ -129,7 +140,7 @@ export function mountRetro(options: {
       if (event.pointerType === 'touch' && event.clientX < view.left + .44 * view.width) return;
       event.preventDefault();
       pointer = event.pointerId;
-      lastPointer = event.clientX;
+      lastX = event.clientX; lastY = event.clientY;
       canvas.setPointerCapture(pointer);
       if (event.pointerType === 'mouse' && canvas.requestPointerLock && !lockRequested) {
         lockRequested = true;
@@ -144,9 +155,10 @@ export function mountRetro(options: {
     canvas.addEventListener('pointermove', event => {
       if (event.pointerId !== pointer || document.pointerLockElement === canvas) return;
       if (!canLook()) { stopLook(); return; }
-      const dx = event.clientX - lastPointer;
-      lastPointer = event.clientX;
-      turn(dx * .009);
+      const dx = event.clientX - lastX, dy = event.clientY - lastY;
+      lastX = event.clientX; lastY = event.clientY;
+      // Upward movement lifts the view for touch and mouse drag alike.
+      look(dx * .009, -dy * .009);
     });
     for (const type of ['pointerup','pointercancel','lostpointercapture'] as const) {
       canvas.addEventListener(type, event => { if (pointer === event.pointerId) stopLook(); });
@@ -166,7 +178,7 @@ export function mountRetro(options: {
       const view = module.makeRetroRenderer(options.host, map, () =>
         abort('3D ztratilo přístup ke grafice. Pokračuješ ve 2D.'));
       renderer = view;
-      heading = 0; frameTime = -Infinity;
+      heading = pitch = 0; frameTime = -Infinity;
       position = target = { x: avatar.x, y: avatar.y };
       root.dataset.retroView = 'true';
       controls(view.canvas);
@@ -183,6 +195,7 @@ export function mountRetro(options: {
   }
 
   for (const button of buttons) button.addEventListener('click', () => void toggle());
+  reset.addEventListener('click', level);
   qualityControl.addEventListener('change', () => {
     quality = qualityControl.value === 'low' ? 'low' : 'normal';
     queue();
@@ -194,7 +207,7 @@ export function mountRetro(options: {
     }
   });
   document.addEventListener('mousemove', event => {
-    if (renderer && document.pointerLockElement === renderer.canvas) turn(event.movementX * .0035);
+    if (renderer && document.pointerLockElement === renderer.canvas) look(event.movementX * .0035, -event.movementY * .0035);
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { unlock(); stopLook(); cancelFrame(); }
@@ -214,9 +227,14 @@ export function mountRetro(options: {
     beforeKey(event: KeyboardEvent, fullscreen: boolean) {
       if (!renderer || !canLook() || event.altKey || event.ctrlKey || event.metaKey) return false;
       if (event.code === 'ArrowLeft' || event.code === 'ArrowRight' || event.code === 'KeyQ' || event.code === 'KeyR') {
-        turn((event.code === 'ArrowLeft' || event.code === 'KeyQ' ? -1 : 1) * Math.PI / (event.repeat ? 28 : 12));
+        look((event.code === 'ArrowLeft' || event.code === 'KeyQ' ? -1 : 1) * Math.PI / (event.repeat ? 28 : 12), 0);
         return true;
       }
+      if (event.code === 'PageUp' || event.code === 'PageDown') {
+        look(0, (event.code === 'PageUp' ? 1 : -1) * Math.PI / (event.repeat ? 36 : 18));
+        return true;
+      }
+      if (event.code === 'Home') { level(); return true; }
       if (event.code === 'KeyE' && !fullscreen && !event.repeat) { options.action(); return true; }
       if (event.key === 'Escape' && !fullscreen) {
         if (!unlock()) abort();

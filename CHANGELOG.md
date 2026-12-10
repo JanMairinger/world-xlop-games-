@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## Připravované: vertikální rozhlížení ve 3D
+
+- Myš i pravá část dotykové obrazovky umožňují pohled nahoru a dolů i při chůzi. Pohled srovná tlačítko v nabídce **Více** nebo klávesa **Home**. [Ovládání a testy](docs/RETRO-3D-PITCH.md).
+
 ## Připravované: Retro 3D Adventure (prototyp fáze A, návrh 0.8.0)
 
 - Volitelný pohled z první osoby v Gemma Village. Hráči v 2D a 3D sdílejí svět, pozici, chat a AI. Za hranicemi vesnice zůstává 2D.

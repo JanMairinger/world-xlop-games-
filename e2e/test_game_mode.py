@@ -244,10 +244,16 @@ class GameModeAcceptance(unittest.TestCase):
             expect_pos(page, x, y)
             page.wait_for_timeout(148)
         for _ in range(12):
-            page.keyboard.press('ArrowUp')
             if pos(page) == (14, -1):
                 break
-            page.wait_for_timeout(350)
+            page.keyboard.press('ArrowUp')
+            # When the frontier already exists, wait for the real position
+            # acknowledgement before sending another step past the gateway.
+            try:
+                expect(game(page)).to_have_attribute('data-y', '-1', timeout=450)
+                break
+            except AssertionError:
+                continue
         expect_pos(page, 14, -1)
         expect(game(page)).to_have_attribute('data-region-id', re.compile(r'^[0-9a-f]{64}$'))
         page.get_by_test_id('mode-inventory').click()

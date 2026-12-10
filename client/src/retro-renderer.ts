@@ -1,7 +1,7 @@
 import { paintGateway, paintSprite, type SpriteKind } from './art';
 import { worldGates } from './gates';
 import type { Player, Point, World } from './protocol';
-import { bufferSize, inVillage, settings, type Quality } from './retro-model';
+import { bufferSize, clipDepth, inVillage, pitchBasis, settings, type Quality } from './retro-model';
 
 const atlasSize = 128, cell = 32, stride = 6;
 const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree', 'gate',
@@ -19,19 +19,24 @@ attribute float a_light;
 uniform vec3 u_eye;
 uniform vec2 u_angle;
 uniform vec2 u_scale;
-uniform mediump float u_far;
+uniform vec2 u_pitch;
+uniform vec2 u_clipZ;
+uniform float u_actor_batch;
 varying mediump vec2 v_uv;
 varying mediump float v_light;
 varying mediump float v_distance;
 void main() {
   vec3 p = a_pos - u_eye;
-  float depth = dot(p.xz, vec2(u_angle.x, -u_angle.y));
-  float across = dot(p.xz, vec2(u_angle.y, u_angle.x));
-  float near = 0.045;
-  float clipZ = (u_far + near) / (u_far - near) * depth - 2.0 * u_far * near / (u_far - near);
-  gl_Position = vec4(across * u_scale.x, p.y * u_scale.y, clipZ, depth);
+  float forward = dot(p.xz, vec2(u_angle.x, -u_angle.y));
+  // Actors store their center in X/Z and a screen-horizontal offset, so
+  // yaw changes face them toward the camera without uploading geometry.
+  float across = dot(p.xz, vec2(u_angle.y, u_angle.x)) + a_light * u_actor_batch;
+  float up = p.y * u_pitch.y - forward * u_pitch.x;
+  float depth = forward * u_pitch.y + p.y * u_pitch.x;
+  float clipZ = u_clipZ.x * depth + u_clipZ.y;
+  gl_Position = vec4(across * u_scale.x, up * u_scale.y, clipZ, depth);
   v_uv = a_uv;
-  v_light = a_light;
+  v_light = mix(a_light, 1.0, u_actor_batch);
   v_distance = depth;
 }
 `;
@@ -143,6 +148,15 @@ function billboard(w: Writer, x: number, z: number, rx: number, rz: number, widt
   quad(w, [x-a,lift,z-b],[x+a,lift,z+b],[x+a,lift+height,z+b],[x-a,lift+height,z-b],name);
 }
 
+// Dynamic actor quads are upright in world Y; only their lateral offsets
+// face the camera. The third vertex attribute is offset, not lighting.
+function actorSprite(w: Writer, x: number, z: number, size: number, name: Texture) {
+  const [u0, v0, u1, v1] = uv.get(name)!;
+  const bottom: P = [x, 0, z], top: P = [x, size, z], half = size / 2;
+  point(w, bottom, u0, v1, -half); point(w, bottom, u1, v1, half); point(w, top, u1, v0, half);
+  point(w, bottom, u0, v1, -half); point(w, top, u1, v0, half); point(w, top, u0, v0, -half);
+}
+
 function buildVillage(world: World) {
   const w: Writer = { data: [], offset: 0 };
   const rooms = new Set(['9:0','18:0','23:0','29:6','29:15','0:6','0:15']);
@@ -240,6 +254,8 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     gl.enable(gl.DEPTH_TEST);
     const eye = gl.getUniformLocation(program, 'u_eye'), angle = gl.getUniformLocation(program, 'u_angle');
     const scale = gl.getUniformLocation(program, 'u_scale'), far = gl.getUniformLocation(program, 'u_far');
+    const vertical = gl.getUniformLocation(program, 'u_pitch'), clip = gl.getUniformLocation(program, 'u_clipZ');
+    const actorBatch = gl.getUniformLocation(program, 'u_actor_batch');
     gl.uniform3f(gl.getUniformLocation(program, 'u_fog'), .17,.17,.25);
     const pos = gl.getAttribLocation(program, 'a_pos'), tex = gl.getAttribLocation(program, 'a_uv');
     const dim = gl.getAttribLocation(program, 'a_light');
@@ -254,7 +270,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     gl.bufferData(gl.ARRAY_BUFFER, dynamic.byteLength, gl.DYNAMIC_DRAW);
     const staticVertices = geometry.length / stride;
     let width = 0, height = 0, actorVertices = 0;
-    let previousPlayers: readonly Player[] | undefined, previousHeading = NaN;
+    let previousPlayers: readonly Player[] | undefined;
     let previousX = -1, previousY = -1, previousQuality = '';
     function bind(source: WebGLBuffer) {
       gl!.bindBuffer(gl!.ARRAY_BUFFER, source);
@@ -267,7 +283,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     parent.append(canvas);
     return {
       canvas,
-      render(position: Point, heading: number, players: readonly Player[], self: string, quality: Quality) {
+      render(position: Point, heading: number, pitch: number, players: readonly Player[], self: string, quality: Quality) {
         if (disposed) return;
         const w = parent.clientWidth, h = parent.clientHeight;
         if (!w || !h) return;
@@ -280,24 +296,24 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           // Fixed vertical FOV with a wider horizontal view in landscape.
           gl!.uniform2f(scale, 1.47 * h / w, 1.47);
           gl!.uniform1f(far, cap.distance);
+          gl!.uniform2f(clip, ...clipDepth(cap.distance));
         }
-        const sin = Math.sin(heading), cos = Math.cos(heading);
-        if (previousPlayers !== players || previousHeading !== heading || previousQuality !== quality ||
+        if (previousPlayers !== players || previousQuality !== quality ||
             previousX !== Math.round(position.x) || previousY !== Math.round(position.y)) {
-          previousPlayers = players; previousHeading = heading; previousQuality = quality;
+          previousPlayers = players; previousQuality = quality;
           previousX = Math.round(position.x); previousY = Math.round(position.y);
           dst.offset = 0;
           const local = players.filter(p => p.id !== self && inVillage(world, p) &&
             (p.x-position.x) ** 2 + (p.y-position.y) ** 2 <= cap.distance ** 2)
             .sort((a,b) => ((a.x-position.x)**2+(a.y-position.y)**2) - ((b.x-position.x)**2+(b.y-position.y)**2));
           if (!local.some(p => p.kind === 'ai' && p.role === 'mayor' && p.life_state !== 'offline')) {
-            billboard(dst,world.mayor.x+.5,world.mayor.y+.5,cos,sin,.94,.94,'mayor');
+            actorSprite(dst,world.mayor.x+.5,world.mayor.y+.5,.94,'mayor');
           }
           for (let i=0; i<Math.min(cap.actors,local.length); i++) {
             const p = local[i];
             const avatar = p.avatar === 'ember' || p.avatar === 'moss' || p.avatar === 'moon' ? p.avatar : undefined;
             const kind = p.kind === 'ai' ? 'ai-' + (avatar ?? 'moon') : (avatar ?? 'guest');
-            billboard(dst,p.x+.5,p.y+.5,cos,sin,.92,.92,kind as Texture);
+            actorSprite(dst,p.x+.5,p.y+.5,.92,kind as Texture);
           }
           actorVertices = dst.offset / stride;
           gl!.bindBuffer(gl!.ARRAY_BUFFER, actors);
@@ -305,10 +321,17 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           canvas.dataset.retroActors = String(Math.min(cap.actors,local.length));
         }
         gl!.uniform3f(eye,position.x+.5,.71,position.y+.5);
-        gl!.uniform2f(angle,sin,cos);
+        gl!.uniform2f(angle,Math.sin(heading),Math.cos(heading));
+        gl!.uniform2f(vertical,...pitchBasis(pitch));
         gl!.clear(gl!.COLOR_BUFFER_BIT | gl!.DEPTH_BUFFER_BIT);
+        gl!.uniform1f(actorBatch,0);
         bind(map); gl!.drawArrays(gl!.TRIANGLES,0,staticVertices);
-        if (actorVertices) { bind(actors); gl!.drawArrays(gl!.TRIANGLES,0,actorVertices); }
+        if (actorVertices) {
+          gl!.uniform1f(actorBatch,1);
+          bind(actors); gl!.drawArrays(gl!.TRIANGLES,0,actorVertices);
+        }
+        const degrees = String(Math.round(pitch * 1800 / Math.PI) / 10);
+        if (canvas.dataset.retroPitch !== degrees) canvas.dataset.retroPitch = degrees;
         canvas.dataset.retroDraws = actorVertices ? '2' : '1';
         canvas.dataset.retroVertices = String(staticVertices + actorVertices);
       },
