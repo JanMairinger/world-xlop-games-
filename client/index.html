@@ -86,7 +86,7 @@
             </div>
             <button type="button" class="secondary mode-action" data-testid="mode-action" aria-label="Akce v okolí"><span aria-hidden="true">✦</span><span id="mode-action-label">Akce</span></button>
             <p class="mode-key-hint" aria-hidden="true">WASD / ŠIPKY · E AKCE · ESC ZPĚT</p>
-            <p class="mode-key-hint retro-key-hint" aria-hidden="true">WASD · MYŠ / ← → ROZHLED · E AKCE</p>
+            <p class="mode-key-hint retro-key-hint" aria-hidden="true">WASD · MYŠ / ← → · PgUp / PgDn · E AKCE</p>
           </div>
           </div>
           <div id="mode-world-tools">
@@ -102,6 +102,7 @@
                 <option value="normal">Normální · 60 FPS</option>
               </select>
             </label>
+            <button type="button" class="secondary" id="retro-level" data-testid="retro-level" hidden>Srovnat pohled</button>
             <div class="local-interactions" id="local-interactions" hidden>
               <button type="button" class="secondary" data-testid="interact-sign"><span aria-hidden="true">⚑</span> Cedule</button>
               <button type="button" class="secondary" data-testid="interact-mayor"><span aria-hidden="true">✦</span> <span data-testid="mayor-label">Pověst starostky</span></button>

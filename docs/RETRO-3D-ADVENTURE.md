@@ -2,8 +2,8 @@
 
 Experimentální fáze A, nikoli vydání 0.8.0. Otevři Gemma Village, vstup do světa a zvol **3D Adventure (experimentální)**. V režimu celé obrazovky má stejná volba zkratku **3D**, návrat tlačítkem **2D**. Po načtení stránky je výchozí původní 2D Classic.
 
-- **PC:** WASD chodí a úkročí vzhledem ke směru pohledu, šipky nahoru/dolů jdou vpřed/vzad, šipky doleva/doprava se rozhlížejí. Kliknutím do pohledu požádáš o zachycení myši. Když ho prohlížeč odmítne, táhni levým tlačítkem nebo použij šipky. **E** spustí dostupnou akci; **Esc** uvolní myš. V nabídce **Více** je nastavení grafiky.
-- **Mobil a tablet:** doporučená je celá obrazovka na šířku, vlevo joystick s původním tempem chůze, v pravé polovině táhni prstem pro rozhlížení. Tlačítko akce, mapa, batoh a chat zůstávají na stejném místě jako v 2D režimu celé obrazovky.
+- **PC:** WASD chodí a úkročí vzhledem ke směru pohledu, šipky nahoru/dolů jdou vpřed/vzad, šipky doleva/doprava se rozhlížejí. Kliknutím do pohledu požádáš o zachycení myši. Když ho prohlížeč odmítne, táhni levým tlačítkem nebo použij šipky. **E** spustí dostupnou akci; **Esc** uvolní myš. **PgUp/PgDn** rozhlížejí nahoru/dolů a **Home** vrátí pohled do roviny. V nabídce **Více** je nastavení grafiky.
+- **Mobil a tablet:** doporučená je celá obrazovka na šířku, vlevo joystick s původním tempem chůze, v pravé polovině táhni prstem do stran, nahoru nebo dolů pro rozhlížení. Tlačítko akce, mapa, batoh a chat zůstávají na stejném místě jako v 2D režimu celé obrazovky.
 - **Nízká** grafika používá nejvýše 640 × 360 a 30 FPS, **Normální** nejvýše 960 × 540 a 60 FPS. Na dotykovém zařízení je výchozí Nízká. Vyšší hustota displeje buffer nezvětšuje. Ve statickém záběru nejsou požadované další snímky.
 - Za severní či jinou branou do oblasti mimo Gemma Village pokračuješ ve 2D na **stejné serverové pozici**. 3D není druhý svět. Sledování jiné postavy používá 2D. Zámek myši, fullscreen a orientace závisí na prohlížeči; při chybě nebo ztrátě WebGL se obnoví 2D.
 

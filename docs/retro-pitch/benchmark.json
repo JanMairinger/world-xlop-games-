@@ -1,0 +1,199 @@
+{
+  "baseline": "228c66ccb9aa93b47a6470e1f4c94954e7501fdd",
+  "before": [
+    {
+      "viewport": [
+        844,
+        390
+      ],
+      "mode": "2D",
+      "elapsed_s": 4.44,
+      "rendered_per_s": 59.2,
+      "frame_median_ms": 16.7,
+      "frame_p95_ms": 17.5,
+      "tab_main_thread_task_pct": 5.6,
+      "js_heap_mib": 7.14,
+      "buffer_and_draws": [
+        844,
+        390,
+        null,
+        null
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 17.2,
+      "ws_ack_p95_ms": 20.8,
+      "api_cpu_s": 0.07,
+      "api_rss_mib": 50.1
+    },
+    {
+      "viewport": [
+        844,
+        390
+      ],
+      "mode": "3D low",
+      "elapsed_s": 4.15,
+      "rendered_per_s": 22.6,
+      "frame_median_ms": 33.4,
+      "frame_p95_ms": 67.7,
+      "tab_main_thread_task_pct": 6.4,
+      "js_heap_mib": 6.54,
+      "buffer_and_draws": [
+        640,
+        296,
+        "2",
+        "7938"
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 9.9,
+      "ws_ack_p95_ms": 15.3,
+      "api_cpu_s": 0.08,
+      "api_rss_mib": 50.6
+    },
+    {
+      "viewport": [
+        1280,
+        720
+      ],
+      "mode": "2D",
+      "elapsed_s": 5.12,
+      "rendered_per_s": 51.5,
+      "frame_median_ms": 16.7,
+      "frame_p95_ms": 19.7,
+      "tab_main_thread_task_pct": 17.7,
+      "js_heap_mib": 7.16,
+      "buffer_and_draws": [
+        1280,
+        720,
+        null,
+        null
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 16.9,
+      "ws_ack_p95_ms": 21.4,
+      "api_cpu_s": 0.08,
+      "api_rss_mib": 50.7
+    },
+    {
+      "viewport": [
+        1280,
+        720
+      ],
+      "mode": "3D normal",
+      "elapsed_s": 4.27,
+      "rendered_per_s": 39.3,
+      "frame_median_ms": 16.6,
+      "frame_p95_ms": 67.4,
+      "tab_main_thread_task_pct": 11.0,
+      "js_heap_mib": 6.53,
+      "buffer_and_draws": [
+        960,
+        540,
+        "2",
+        "7938"
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 9.1,
+      "ws_ack_p95_ms": 14.6,
+      "api_cpu_s": 0.07,
+      "api_rss_mib": 50.7
+    }
+  ],
+  "after": [
+    {
+      "viewport": [
+        844,
+        390
+      ],
+      "mode": "2D",
+      "elapsed_s": 5.01,
+      "rendered_per_s": 52.7,
+      "frame_median_ms": 16.7,
+      "frame_p95_ms": 17.9,
+      "tab_main_thread_task_pct": 17.2,
+      "js_heap_mib": 7.21,
+      "buffer_and_draws": [
+        844,
+        390,
+        null,
+        null
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 15.9,
+      "ws_ack_p95_ms": 19.3,
+      "api_cpu_s": 0.07,
+      "api_rss_mib": 50.2
+    },
+    {
+      "viewport": [
+        844,
+        390
+      ],
+      "mode": "3D low",
+      "elapsed_s": 4.0,
+      "rendered_per_s": 24.0,
+      "frame_median_ms": 33.3,
+      "frame_p95_ms": 67.5,
+      "tab_main_thread_task_pct": 3.9,
+      "js_heap_mib": 6.54,
+      "buffer_and_draws": [
+        640,
+        296,
+        "2",
+        "7938"
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 8.2,
+      "ws_ack_p95_ms": 9.9,
+      "api_cpu_s": 0.05,
+      "api_rss_mib": 50.7
+    },
+    {
+      "viewport": [
+        1280,
+        720
+      ],
+      "mode": "2D",
+      "elapsed_s": 4.74,
+      "rendered_per_s": 55.2,
+      "frame_median_ms": 16.7,
+      "frame_p95_ms": 19.7,
+      "tab_main_thread_task_pct": 13.0,
+      "js_heap_mib": 7.15,
+      "buffer_and_draws": [
+        1280,
+        720,
+        null,
+        null
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 18.2,
+      "ws_ack_p95_ms": 28.3,
+      "api_cpu_s": 0.07,
+      "api_rss_mib": 50.7
+    },
+    {
+      "viewport": [
+        1280,
+        720
+      ],
+      "mode": "3D normal",
+      "elapsed_s": 4.21,
+      "rendered_per_s": 38.9,
+      "frame_median_ms": 16.7,
+      "frame_p95_ms": 67.7,
+      "tab_main_thread_task_pct": 6.8,
+      "js_heap_mib": 6.48,
+      "buffer_and_draws": [
+        960,
+        540,
+        "2",
+        "7938"
+      ],
+      "ws_moves": 24,
+      "ws_ack_median_ms": 9.1,
+      "ws_ack_p95_ms": 19.7,
+      "api_cpu_s": 0.06,
+      "api_rss_mib": 50.8
+    }
+  ]
+}
