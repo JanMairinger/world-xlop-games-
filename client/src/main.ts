@@ -5,6 +5,7 @@ import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
 import { mountGameMode, type Direction as LocalDirection } from './game-mode';
 import { mountRetro } from './retro-mode';
+import { MOVE_ACK_DEADLINE, WalkClock } from './walk';
 import { mountOverview } from './overview';
 import { mountProfile, savedProfile, type Profile } from './profile';
 import { biomeLabels, parsePacket, regionFits, type ActorKind, type LifeState, type OverviewRegion, type Player, type Point, type Region, type World } from './protocol';
@@ -84,8 +85,9 @@ const keys: Record<string, LocalDirection> = {
 let state: Status = 'offline', guest: Guest | undefined, socket: WebSocket | undefined;
 let reconnectTimer = 0, welcomeTimer = 0, retries = 0;
 let board: Board | undefined, map: World | undefined, self = '';
-let holdTimer = 0;
-let lastMove = -Infinity;
+const walk = new WalkClock();
+let holdTimer = 0, ackTimer = 0;
+let heldDirection: LocalDirection | undefined;
 const heldKeys = new Map<string, LocalDirection>();
 const gameMode = mountGameMode({
   canvas: gameCanvas, stop: stopMoving, action: modeAction,
@@ -162,7 +164,7 @@ function setStatus(next: Status) {
   gameMode.status(next);
   retro.status(next);
   gameMode.feedback(next === 'reconnecting' ? 'Obnovuji spojení…' : '');
-  if (!online) { stopMoving(); setFollowing(''); }
+  if (!online) { stopMoving(); resetWalk(); setFollowing(''); }
   refreshModeAction();
   updateRegionUI();
 }
@@ -390,6 +392,7 @@ function showPlayers(players: Player[]) {
   for (const entry of oldRows.values()) entry.remove();
   board?.setPlayers(actual, self);
   retro.setPlayers(actual, self);
+  if (me && walk.observe(me)) settledStep();
   updateRegionUI();
   atlas.setPlayers(currentPlayers, self, following);
   if (following) {
@@ -498,6 +501,7 @@ function connect() {
     if (socket !== active) return;
     window.clearTimeout(welcomeTimer);
     socket = undefined;
+    stopMoving(); resetWalk();
     if (account) {
       const current = account;
       void savedProfile().then(profile => {
@@ -589,6 +593,16 @@ function connect() {
           'Vstup se nezdařil. Zkontroluj přezdívku a zkus to znovu.');
         return;
       }
+      if (walk.awaiting && ['blocked', 'move_rate', 'region_preparing', 'region_unavailable', 'world_limit', 'invalid_move'].includes(packet.code)) {
+        walk.reject();
+        // A held 3D direction can become a different world direction when
+        // turning the camera at a wall. It stays bound to the same cadence.
+        if (!['blocked', 'region_preparing', 'move_rate'].includes(packet.code)) {
+          window.clearTimeout(ackTimer);
+          ackTimer = 0;
+          stopHold();
+        } else settledStep();
+      }
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
       if (packet.code.startsWith('building_') || packet.code === 'invalid_building') {
         civilization.buildingError(packet.message?.slice(0,160) || 'Stavbu se nepodařilo prohlédnout.');
@@ -653,26 +667,51 @@ chatForm.addEventListener('submit', event => {
   }
 });
 
-const repeatMs = 180;
-function step(direction: LocalDirection, pulse = false) {
-  if (state !== 'online' || gameMode.blocksMove() || document.querySelector('dialog[open]') ||
+function step(direction: LocalDirection) {
+  if (state !== 'online' || document.hidden || gameMode.blocksMove() || document.querySelector('dialog[open]') ||
       (gameMode.active() && document.activeElement?.matches('input, textarea, select, [contenteditable=true]'))) return;
-  // Do not accelerate by alternating devices or holding several keys.
   const now = performance.now();
-  if (now - lastMove < (pulse ? 150 : 135)) return;
+  if (walk.awaiting || walk.remaining(now) > 0) return;
+  const me = currentPlayers.find(player => player.id === self);
+  if (!me) return;
   const position = steps[retro.move(direction)];
   if (send({ type: 'move', dx: position.x, dy: position.y })) {
+    walk.sent(now, me);
     if (following) setFollowing('');
-    lastMove = now;
+    ackTimer = window.setTimeout(() => {
+      // We cannot safely retry a move with an unknown outcome. Rejoin to
+      // recover the server position and wait for a fresh player input.
+      stopMoving();
+      releaseSocket();
+      retry();
+    }, MOVE_ACK_DEADLINE);
   }
 }
+function pumpWalk() {
+  window.clearTimeout(holdTimer);
+  holdTimer = 0;
+  if (!heldDirection || walk.awaiting) return;
+  const delay = walk.remaining(performance.now());
+  if (delay > 0) holdTimer = window.setTimeout(pumpWalk, Math.ceil(delay));
+  else step(heldDirection);
+}
+function settledStep() {
+  window.clearTimeout(ackTimer);
+  ackTimer = 0;
+  pumpWalk();
+}
+function resetWalk() {
+  window.clearTimeout(ackTimer);
+  ackTimer = 0;
+  walk.reset();
+}
 function makeHold(direction: LocalDirection) {
-  window.clearInterval(holdTimer);
-  step(direction);
-  holdTimer = window.setInterval(() => step(direction, true), repeatMs);
+  heldDirection = direction;
+  pumpWalk();
 }
 function stopHold() {
-  window.clearInterval(holdTimer);
+  heldDirection = undefined;
+  window.clearTimeout(holdTimer);
   holdTimer = 0;
 }
 function stopMoving() {

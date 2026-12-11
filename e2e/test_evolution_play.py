@@ -30,7 +30,7 @@ class EvolutionBrowserAcceptance(unittest.TestCase):
                 for key, x, y in (*gateway_route(), *(("ArrowRight", x, 11) for x in range(31, 63))):
                     human.keyboard.press(key)
                     expect_pos(human, x, y)
-                    human.wait_for_timeout(145)
+                    human.wait_for_timeout(265)
                 human.keyboard.press("ArrowRight")
                 expect_pos(human, 64, 11)
                 expect(game(human)).to_have_attribute("data-gate-markers", re.compile(r"(?:^| )64,11:←(?: |$)"))

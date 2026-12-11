@@ -32,7 +32,7 @@ def walk(page, path, *, relative=True):
     for key, x, y in path:
         page.keyboard.press(WALK[key] if relative else key)
         expect_pos(page, x, y)
-        page.wait_for_timeout(146)
+        page.wait_for_timeout(265)
 
 
 class RetroAdventureAcceptance(unittest.TestCase):
@@ -106,7 +106,7 @@ class RetroAdventureAcceptance(unittest.TestCase):
             scout.keyboard.press('KeyW')
             expect_pos(scout, 15, 14)
             expect_peer(classic, sid, (15,14))
-            scout.wait_for_timeout(155)
+            scout.wait_for_timeout(265)
             for _ in range(6):
                 scout.keyboard.press('ArrowLeft')
             expect(scout.locator('#retro-compass')).to_have_text('S')
@@ -143,7 +143,7 @@ class RetroAdventureAcceptance(unittest.TestCase):
             expect(scout.get_by_test_id(RETRO)).to_have_count(0)
             expect(scout.locator('#mode-feedback')).to_contain_text('Za branou')
             expect(scout.get_by_test_id('retro-hud-toggle')).to_be_disabled()
-            scout.wait_for_timeout(170)
+            scout.wait_for_timeout(265)
             scout.keyboard.press('ArrowDown')
             expect_pos(scout,14,1)
             self.assertEqual(len(sockets), count)

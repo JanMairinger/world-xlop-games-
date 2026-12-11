@@ -1,10 +1,11 @@
 import { gateArrow, nearbyGate, worldGates } from './gates';
 import Phaser from 'phaser';
+import { adjacent, cardinalStart, walkTravel } from './walk';
 import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
 import { mapBounds, type Civilization, type Player, type Point, type Region, type World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
-type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
+type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number; walkAt: number };
 export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
@@ -261,14 +262,25 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
           }).setOrigin(.5, 1);
           const actor = this.add.container(pos.x, pos.y, [sprite, title]);
           actor.setDepth((mine ? 10000 : 10) + player.y - limits.minY);
-          info = { actor, sprite, label: title, gridX: player.x, gridY: player.y };
+          info = { actor, sprite, label: title, gridX: player.x, gridY: player.y, walkAt: -Infinity };
           this.rendered.set(player.id, info);
         } else {
           info.label.setText(label);
           if (info.sprite.texture.key !== texture) info.sprite.setTexture(texture);
           if (info.gridX !== player.x || info.gridY !== player.y) {
             this.tweens.killTweensOf(info.actor);
-            this.tweens.add({ targets: info.actor, ...pos, duration: 96, ease: 'Linear' });
+            if (adjacent({ x: info.gridX, y: info.gridY }, player)) {
+              const start = cardinalStart(info.actor, centerTile({ x: info.gridX, y: info.gridY }), pos);
+              info.actor.setPosition(start.x, start.y);
+              const now = performance.now();
+              const duration = mine ? walkTravel(info.walkAt, now) : 96;
+              info.walkAt = now;
+              this.tweens.add({ targets: info.actor, ...pos, duration, ease: 'Linear' });
+            } else {
+              // Teleports and gates are not traversable intermediate tiles.
+              info.walkAt = -Infinity;
+              info.actor.setPosition(pos.x, pos.y);
+            }
             info.gridX = player.x; info.gridY = player.y;
             info.actor.setDepth((mine ? 10000 : 10) + player.y - limits.minY);
           }

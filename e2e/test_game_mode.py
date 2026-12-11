@@ -120,7 +120,7 @@ class GameModeAcceptance(unittest.TestCase):
         for key, nx, ny in route(here, (14, 10)):
             page.keyboard.press(key)
             expect_pos(page, nx, ny)
-            page.wait_for_timeout(150)
+            page.wait_for_timeout(265)
         sign = page.get_by_test_id('mode-action')
         expect(sign).to_have_accessible_name('Cedule v okolí')
         page.screenshot(path=OUT / 'game-mode-mobile.png', animations='disabled')
@@ -233,10 +233,10 @@ class GameModeAcceptance(unittest.TestCase):
         page.keyboard.press('KeyW')
         x, y = WORLD['spawn']['x'], WORLD['spawn']['y']
         expect_pos(page, x, y - 1)
-        page.wait_for_timeout(155)
+        page.wait_for_timeout(265)
         page.keyboard.press('ArrowDown')
         expect_pos(page, x, y)
-        page.wait_for_timeout(155)
+        page.wait_for_timeout(265)
         page.screenshot(path=OUT / 'game-mode-desktop.png', animations='disabled')
         page.get_by_test_id('mode-map').click()
         expect(page.get_by_test_id('overview-dialog')).to_be_visible()
@@ -249,7 +249,7 @@ class GameModeAcceptance(unittest.TestCase):
         for key, x, y in north_route():
             page.keyboard.press(key)
             expect_pos(page, x, y)
-            page.wait_for_timeout(148)
+            page.wait_for_timeout(265)
         cross_north_gate(page, sockets[-1], self_id(page), outbound, key='ArrowUp')
         expect(game(page)).to_have_attribute('data-region-id', re.compile(r'^[0-9a-f]{64}$'))
         page.get_by_test_id('mode-inventory').click()
