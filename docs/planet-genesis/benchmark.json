@@ -1,0 +1,78 @@
+{
+  "environment": {
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cpu_affinity": 9,
+    "memory_kib_visible": 10206444,
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.16",
+    "gpu_used": false
+  },
+  "baseline_revision": "228c66ccb9aa93b47a6470e1f4c94954e7501fdd",
+  "workload": "87 steps each across two authenticated clients, same seeded signed route, no local model",
+  "baseline": {
+    "mode": "signed",
+    "movements": 174,
+    "moves_per_player": 87,
+    "region_preparing_retries": 3,
+    "last_position": [
+      -12,
+      -44
+    ],
+    "move_ack": {
+      "p50_ms": 21.7353,
+      "p95_ms": 50.3631
+    },
+    "core_move_ack": {
+      "p50_ms": 18.1152,
+      "p95_ms": 22.0121
+    },
+    "frontier_move_ack": {
+      "p50_ms": 22.7004,
+      "p95_ms": 57.529
+    },
+    "chunks_seen_by_both": 27,
+    "terrain_sha256": "40c19f7f585eb5a5c08b6f038775107f3a3d79ff820b7c180d77f929e583f314",
+    "elapsed_s": 17.142,
+    "api_cpu_s": 2.18,
+    "api_cpu_one_core_pct": 12.718,
+    "api_peak_rss_kib": 88688,
+    "postgres_version": "postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg12+1)",
+    "postgres_cpu_reaped_children_s_including_registration": 3.22,
+    "database_before_bytes": 9057971,
+    "database_after_bytes": 9189043,
+    "database_growth_bytes": 131072
+  },
+  "planet_genesis": {
+    "mode": "signed",
+    "movements": 174,
+    "moves_per_player": 87,
+    "region_preparing_retries": 3,
+    "last_position": [
+      -12,
+      -44
+    ],
+    "move_ack": {
+      "p50_ms": 24.3302,
+      "p95_ms": 42.53
+    },
+    "core_move_ack": {
+      "p50_ms": 30.597,
+      "p95_ms": 41.9003
+    },
+    "frontier_move_ack": {
+      "p50_ms": 23.1327,
+      "p95_ms": 42.53
+    },
+    "chunks_seen_by_both": 27,
+    "terrain_sha256": "40c19f7f585eb5a5c08b6f038775107f3a3d79ff820b7c180d77f929e583f314",
+    "elapsed_s": 17.373,
+    "api_cpu_s": 2.46,
+    "api_cpu_one_core_pct": 14.16,
+    "api_peak_rss_kib": 87604,
+    "postgres_version": "postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg12+1)",
+    "postgres_cpu_reaped_children_s_including_registration": 3.28,
+    "database_before_bytes": 9098931,
+    "database_after_bytes": 9230003,
+    "database_growth_bytes": 131072
+  }
+}

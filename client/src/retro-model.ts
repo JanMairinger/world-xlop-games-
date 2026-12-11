@@ -3,6 +3,22 @@ import type { Point, World } from './protocol';
 
 const ring = ['up', 'right', 'down', 'left'] as const;
 export const TAU = Math.PI * 2;
+export const MAX_PITCH = 85 * Math.PI / 180;
+export const RETRO_NEAR = .045;
+
+export function clampPitch(angle: number) {
+  return Number.isFinite(angle) ? Math.min(MAX_PITCH, Math.max(-MAX_PITCH, angle)) : 0;
+}
+
+// Positive pitch lifts the view. The shader receives the same orthonormal pair.
+export function pitchBasis(pitch: number) {
+  return [Math.sin(pitch), Math.cos(pitch)] as const;
+}
+
+export function clipDepth(far: number) {
+  return [(far + RETRO_NEAR) / (far - RETRO_NEAR), -2 * far * RETRO_NEAR / (far - RETRO_NEAR)] as const;
+}
+
 
 export function wrapHeading(angle: number) {
   return ((angle % TAU) + TAU) % TAU;

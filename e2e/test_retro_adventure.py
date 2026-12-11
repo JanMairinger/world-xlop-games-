@@ -7,7 +7,8 @@ from playwright.sync_api import expect, sync_playwright
 
 from test_game_mode import DENY_FULLSCREEN, click_mode, route, touches
 from test_imagination import persona
-from test_multiplayer import EXEC, OUT, expect_peer, expect_pos, game, join, pos, self_id
+from test_multiplayer import (EXEC, OUT, cross_north_gate, expect_peer, expect_pos,
+                              game, join, pos, screenshot_on_failure, self_id)
 from test_profiles_ai import bridge, context, propose
 
 CHROMIUM = ['--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
@@ -41,6 +42,7 @@ class RetroAdventureAcceptance(unittest.TestCase):
         self.browser = pw.chromium.launch(executable_path=EXEC, args=CHROMIUM)
         self.addCleanup(self.browser.close)
 
+    @screenshot_on_failure
     def test_existing_world_multiplayer_gemma_switch_gate_and_reload(self):
         owner, _, actor, lease = persona('Gemma 3D')
         self.addCleanup(owner.success, 'POST', '/companion/disconnect')
@@ -49,6 +51,7 @@ class RetroAdventureAcceptance(unittest.TestCase):
         other = self.browser.new_context(viewport={'width': 1024, 'height': 680})
         self.addCleanup(other.close)
         scout, classic = desktop.new_page(), other.new_page()
+        self.pages_for_evidence.extend([("scout", scout), ("classic", classic)])
         scout.add_init_script(DENY_LOCK)
         sockets, outbound, assets = [], [], []
         errors = []
@@ -136,14 +139,7 @@ class RetroAdventureAcceptance(unittest.TestCase):
             count = len(sockets)
             self.assertEqual(count, 2)
             walk(scout, route(pos(scout),(14,1)))
-            for _ in range(12):
-                scout.keyboard.press('KeyW')
-                try:
-                    expect(game(scout)).to_have_attribute('data-y','-1',timeout=460)
-                    break
-                except AssertionError:
-                    continue
-            expect_pos(scout,14,-1)
+            cross_north_gate(scout, sockets[-1], sid, outbound, key="KeyW")
             expect(scout.get_by_test_id(RETRO)).to_have_count(0)
             expect(scout.locator('#mode-feedback')).to_contain_text('Za branou')
             expect(scout.get_by_test_id('retro-hud-toggle')).to_be_disabled()

@@ -118,6 +118,7 @@ jobs:
         # registrations do not consume the shared suite's per-IP quota.
         run: python -m unittest discover -s e2e -p dialogue_recovery.py -v
       - name: Configure a synthetic world administrator
+        id: fixture-ready
         run: |
           umask 077
           python e2e/seed_imagination.py .env.ci-admin.json >> .env
@@ -130,11 +131,13 @@ jobs:
           XLOP_E2E_ADMIN_FILE: .env.ci-admin.json
         run: python -m unittest discover -s e2e -v
       - name: Responsive Lumiflora header and signed atlas in Chromium
+        if: ${{ !cancelled() && steps.fixture-ready.outcome == 'success' }}
         env:
           WORLD_URL: http://127.0.0.1:4173
           WORLD_EVIDENCE_DIR: e2e/artifacts
         run: python client/tests/infinite_ui.py
       - name: Civilization panel on desktop and touch in Chromium
+        if: ${{ !cancelled() && steps.fixture-ready.outcome == 'success' }}
         env:
           WORLD_URL: http://127.0.0.1:4173
           WORLD_EVIDENCE_DIR: e2e/artifacts
@@ -242,6 +245,11 @@ jobs:
           ref: c81dc1ba19c80ac1e3dc3b90ccc6734e130becb7
           path: .baseline-050
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 228c66ccb9aa93b47a6470e1f4c94954e7501fdd
+          path: .baseline-planet
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -305,6 +313,8 @@ jobs:
           old up --build --detach --no-deps --wait api web
           PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py rollback .env.upgrade-state
           test "$ORIGINAL" = "$(snapshot xlop_world)"
+      - name: Upgrade and restore the integrated signed Echo world without changing its records
+        run: bash e2e/planet_compose.sh .baseline-planet
       - name: Remove disposable upgrade project
         if: always()
         run: |

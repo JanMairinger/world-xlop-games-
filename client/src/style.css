@@ -447,3 +447,6 @@ html[data-game-mode] { overflow: hidden; overscroll-behavior: none; background: 
 .ai-mind-bars label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.4rem, .65fr) max-content;
   align-items: center; gap: .45rem; font-size: .82rem; }
 .ai-mind-bars meter { width: 100%; }
+.planet-note { padding: .5rem .65rem; border-inline-start: 2px solid #9af7df; margin-block: .55rem; }
+.planet-note h3, .planet-note p { margin: 0; overflow-wrap: anywhere; }
+.planet-note p { color: #b6c4d2; font-size: .82rem; }

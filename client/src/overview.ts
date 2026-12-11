@@ -23,6 +23,38 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
   const legend = dialog.querySelector<HTMLElement>('[data-testid=overview-scale]')!;
   const gateSection = dialog.querySelector<HTMLElement>('[data-testid=overview-gates]')!;
   const gateList = gateSection.querySelector('ul')!;
+  const planet = dialog.querySelector<HTMLElement>('[data-testid=planet-dna]')!;
+  const planetTitle = planet.querySelector('h3')!;
+  const planetPhysical = planet.querySelector<HTMLElement>('[data-testid=planet-physical]')!;
+  const planetDomain = planet.querySelector<HTMLElement>('[data-testid=planet-domain]')!;
+  let planetRequest: Promise<void> | undefined;
+  async function loadPlanet() {
+    try {
+      // One small metadata document on first atlas open; legacy worlds can omit it.
+      const res = await fetch('/api/v1/planet', { credentials: 'omit', signal: AbortSignal.timeout(4000) });
+      if (!res.ok) {
+        if (res.status !== 404) planetRequest = undefined;
+        return;
+      }
+      const p = await res.json();
+      const width = p?.domain?.width, height = p?.domain?.height;
+      const activeWidth = p?.operatingDomain?.width, activeHeight = p?.operatingDomain?.height;
+      if (p?.version !== 1 || p?.topology !== 'bounded-local-v1' || p.wrap !== false
+          || typeof p.name !== 'string' || p.name.length > 40 || !p.name
+          || ![p.equatorialCircumferenceM, p.tileEdgeMm, p.equatorTiles,
+              width, height, activeWidth, activeHeight].every(n => Number.isSafeInteger(n) && n > 0)
+          || activeWidth > width || activeHeight > height) return;
+      const fmt = new Intl.NumberFormat('cs-CZ');
+      planetTitle.textContent = p.name + ' · Planet DNA';
+      planetPhysical.textContent = fmt.format(p.equatorialCircumferenceM / 1000) + ' km po rovníku · '
+        + fmt.format(p.tileEdgeMm / 10) + ' cm na pole';
+      planetDomain.textContent = 'Atlas ' + activeWidth + ' × ' + activeHeight + ' polí v pevném limitu '
+        + width + ' × ' + height + '. Místní výřez, zatím bez oběhnutí planety.';
+      planet.hidden = false;
+    } catch {
+      planetRequest = undefined; // Retry only on the next explicit atlas open.
+    }
+  }
   let world: World | undefined;
   let regions: OverviewRegion[] = [], players: Player[] = [], self = '', followed = '';
   let zoom = 1, center: Point = { x: 0, y: 0 };
@@ -110,6 +142,7 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
   openButton.addEventListener('click', () => {
     if (!world || document.querySelector('dialog[open]')) return;
     stopMoving(); dialog.showModal(); fit(); closeButton.focus();
+    planetRequest ??= loadPlanet();
   });
   closeButton.addEventListener('click', () => dialog.close());
   dialog.querySelector('[data-testid=overview-zoom-in]')!.addEventListener('click', () => adjust(1.5));

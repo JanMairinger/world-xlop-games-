@@ -6,7 +6,8 @@ import unittest
 from playwright.sync_api import expect, sync_playwright
 
 from test_infinite_play import north_route, reach_collectible
-from test_multiplayer import BASE, EXEC, OUT, WORLD, expect_pos, game, join, pos, self_id
+from test_multiplayer import (BASE, EXEC, OUT, WORLD, cross_north_gate, expect_pos,
+                              game, join, pos, self_id)
 from test_profiles_ai import AccountClient
 
 DENY_FULLSCREEN = """Object.defineProperty(Element.prototype, 'requestFullscreen', {
@@ -202,6 +203,7 @@ class GameModeAcceptance(unittest.TestCase):
         desktop = self.browser.new_context(viewport={'width': 1280, 'height': 720})
         self.addCleanup(desktop.close)
         terrain, civ = {}, {}
+        sockets, outbound = [], []
 
         def receive(payload):
             e = json.loads(payload)
@@ -211,7 +213,12 @@ class GameModeAcceptance(unittest.TestCase):
                                 for y, row in enumerate(chunk['tiles']) for x, tile in enumerate(row)})
             elif e['type'] == 'civilization':
                 civ.update(e)
-        desktop.on('page', lambda p: p.on('websocket', lambda s: s.on('framereceived', receive)))
+        def observe(socket):
+            sockets.append(socket)
+            socket.on('framereceived', receive)
+            socket.on('framesent', lambda payload: outbound.append(json.loads(payload)))
+
+        desktop.on('page', lambda p: p.on('websocket', observe))
         name, value = account.cookie_header().split('=', 1)
         desktop.add_cookies([{'name': name, 'value': value, 'url': BASE}])
         page = desktop.new_page()
@@ -243,12 +250,7 @@ class GameModeAcceptance(unittest.TestCase):
             page.keyboard.press(key)
             expect_pos(page, x, y)
             page.wait_for_timeout(148)
-        for _ in range(12):
-            page.keyboard.press('ArrowUp')
-            if pos(page) == (14, -1):
-                break
-            page.wait_for_timeout(350)
-        expect_pos(page, 14, -1)
+        cross_north_gate(page, sockets[-1], self_id(page), outbound, key='ArrowUp')
         expect(game(page)).to_have_attribute('data-region-id', re.compile(r'^[0-9a-f]{64}$'))
         page.get_by_test_id('mode-inventory').click()
         expect(page.get_by_test_id('civilization-title')).to_contain_text('· Předměty')
