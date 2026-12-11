@@ -98,3 +98,8 @@ Nedotýká se běžící hry, databáze ani skutečných rozhovorů. Pokud čers
 spuštěný model překročí časový limit, nech jej načíst a zkoušku zopakuj.
 
 Při opakování odpovědí viz [obnova krátkého kontextu, limity a návrat](../docs/AI-BRIDGE-DIALOGUE-RECOVERY.md).
+
+Pro modely Ollama, které vyčerpají krátký herní rozpočet na thinking, lze
+explicitně přidat `--ollama-thinking off` k `run` i `smoke_ollama.py`.
+Bez volby se stávající požadavky nemění. Pro Gemma 4 E2B viz
+[ověření, přepnutí při stejném párování a návrat](../docs/GEMMA4-BRIDGE-TRANSITION.md).
