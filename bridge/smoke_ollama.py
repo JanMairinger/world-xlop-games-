@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import sys
 
-from xlop_bridge import BridgeError, Diagnostics, origin, propose
+from xlop_bridge import BridgeError, Diagnostics, OllamaModel, origin, propose
 
 BASE_CONTEXT = {
     "world": "Gemma Village", "name": "Gemma", "personality": "Průvodkyně po vesnici.",
@@ -51,12 +51,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-url", default="http://127.0.0.1:11434")
     parser.add_argument("--model", default="gemma3:1b")
+    parser.add_argument("--ollama-thinking", choices=("default", "off"), default="default")
     parser.add_argument("--rounds", type=int, choices=range(1, 21), default=3, metavar="1..20")
     parser.add_argument("--rich", action="store_true", help="zkus i kontextovou repliku a fikci (v2)")
     parser.add_argument("--autonomous", action="store_true", help="zkus v3 výběr cíle, odpověď a legendu")
     args = parser.parse_args()
     try:
-        return asyncio.run(smoke(origin(args.model_url, provider=True), args.model, args.rounds,
+        model = OllamaModel(args.model, disable_thinking=True) if args.ollama_thinking == "off" else args.model
+        return asyncio.run(smoke(origin(args.model_url, provider=True), model, args.rounds,
                                  rich=args.rich, autonomous=args.autonomous))
     except BridgeError as error:
         print(error, file=sys.stderr)

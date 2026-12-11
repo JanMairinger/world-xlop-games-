@@ -90,6 +90,7 @@ jobs:
           mind() { docker compose -p xlop-world-mind --env-file .env.mind "$@"; }
           trap 'mind logs --no-color --tail 40; mind down --volumes --remove-orphans' EXIT
           mind up --build --detach --wait
+          PYTHONPATH=bridge python -m unittest discover -s e2e -p bridge_model_switch.py -v
           python -m unittest discover -s e2e -p mind_acceptance.py -v
       - name: Start isolated local stack from a restrictive checkout
         run: |
