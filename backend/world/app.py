@@ -377,7 +377,8 @@ class Hub:
                     "y": player.y,
                     "exits": [{"dx": dx, "dy": dy} for dx, dy in
                               ((1, 0), (0, 1), (-1, 0), (0, -1))
-                              if self.world.passable(*self.world.target(player.x, player.y, dx, dy))],
+                              if (target := self.world.target(player.x, player.y, dx, dy)) != (player.x, player.y)
+                              and self.world.passable(*target)],
                 }
             now = self.clock()
             if kind in {"move", "life_move"} and set(action) == (
@@ -388,6 +389,8 @@ class Hub:
                     return {"accepted": False}
                 peer.attempted_moves_at = now
                 target = self.world.target(player.x, player.y, dx, dy)
+                if target == (player.x, player.y):
+                    return {"accepted": False}
                 if self.frontier:
                     self.frontier.warm(*target)
                 if not self.world.passable(*target) or (kind == "life_move" and target in occupied_tiles()):
@@ -815,6 +818,12 @@ def create_app(
                 imagination.civilization = civilization
                 life.builder = civilization.builder if civilization else None
                 await life.initialize(world, genesis_state)
+                if infinite_state:
+                    from .planet import initialize_planet
+                    planet = await initialize_planet(configured_store, identity.world_id, world.id,
+                                                     infinite_state.engine.bounds)
+                    world = world.with_planet(planet)
+                    life.world = world
 
                 companion.world_name = world.data["name"]
         except DatabaseError:
@@ -836,6 +845,16 @@ def create_app(
         app.include_router(companion.router)
         app.include_router(imagination.router)
         app.include_router(life.router)
+
+    @app.get("/api/v1/planet")
+    async def planet_dna():
+        hub = app.state.hub
+        if hub.world.planet is None:
+            return JSONResponse({"detail": "planet_unavailable"}, status_code=404)
+        return hub.world.planet.public() | {
+            "operatingDomain": hub.world.infinite.bounds,
+            "regionCap": hub.infinite.state.region_cap,
+        }
 
     @app.get("/health")
     async def health():

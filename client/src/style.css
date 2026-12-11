@@ -440,3 +440,7 @@ html[data-game-mode] { overflow: hidden; overscroll-behavior: none; background: 
   .mode-menu button { padding-inline: .33rem; }
   .retro-toggle { max-width: calc(100% - 10.2rem); font-size: .74rem; line-height: 1.15; }
 }
+
+.planet-note { padding: .5rem .65rem; border-inline-start: 2px solid #9af7df; margin-block: .55rem; }
+.planet-note h3, .planet-note p { margin: 0; overflow-wrap: anywhere; }
+.planet-note p { color: #b6c4d2; font-size: .82rem; }

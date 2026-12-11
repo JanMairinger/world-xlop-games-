@@ -14,6 +14,8 @@ from threading import RLock
 from .evolution import (BIOMES, CHUNK_SIZE, DNA_FIELDS, SIMILARITY_THRESHOLD,
                         Chunk, Evolution, Region, _clamp, validate_dna)
 
+from .planet import contains, contains_rect
+
 VERSION = 3
 REGION_SIZE = 32
 SECTOR_CELLS = 4
@@ -92,6 +94,8 @@ class Infinite(Evolution):
     def region_at_cell(self, cx: int, cy: int) -> Region | None:
         if type(cx) is not int or type(cy) is not int or not self._allowed(cx, cy, self._radius):
             return None
+        if not contains_rect(cx * REGION_SIZE, cy * REGION_SIZE, REGION_SIZE, REGION_SIZE):
+            return None
         slot = cx, cy
         with self._lock:
             region = self._descriptors.get(slot)
@@ -108,7 +112,7 @@ class Infinite(Evolution):
             return region
 
     def region_at(self, x: int, y: int) -> Region | None:
-        if type(x) is not int or type(y) is not int:
+        if not contains(x, y):
             return None
         return self.region_at_cell(x // REGION_SIZE, y // REGION_SIZE)
 
