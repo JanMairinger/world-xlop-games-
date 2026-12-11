@@ -119,7 +119,7 @@ def cross_north_gate(page, socket, player_id, outbound, *, key):
         assert reply['code'] in ('region_preparing', 'move_rate'), reply
         expect_pos(page, 14, 1)
         # Rate limit / async region admission. Only a rejection permits a retry.
-        page.wait_for_timeout(175)
+        page.wait_for_timeout(265)
     raise AssertionError(f'North gate never admitted a move: {replies}')
 
 

@@ -50,7 +50,7 @@ class GenesisBrowserAcceptance(unittest.TestCase):
                 for key, x, y in gateway_route():
                     human.keyboard.press(key)
                     expect_pos(human, x, y)
-                    human.wait_for_timeout(145)
+                    human.wait_for_timeout(265)
                 expect_peer(guest, self_id(human), (30, 11))
                 region = game(human).get_attribute("data-region-id")
                 self.assertRegex(region or "", r"^[0-9a-f]{64}$")
@@ -62,7 +62,7 @@ class GenesisBrowserAcceptance(unittest.TestCase):
                 for key, x, y in gateway_route():
                     guest.get_by_test_id("move-" + key.removeprefix("Arrow").lower()).tap()
                     expect_pos(guest, x, y)
-                    guest.wait_for_timeout(145)
+                    guest.wait_for_timeout(265)
                 expect(game(guest)).to_have_attribute("data-region-id", region)
                 expect(guest.get_by_test_id("region-location")).to_have_text(
                     human.get_by_test_id("region-location").inner_text())

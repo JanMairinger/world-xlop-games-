@@ -37,7 +37,7 @@ def reach_collectible(page, terrain, target, region_origin, reach=1):
     board.focus()
     start = (int(board.get_attribute('data-x')), int(board.get_attribute('data-y')))
     # The portal crossing was also a move; let the authoritative 125 ms interval elapse.
-    page.wait_for_timeout(160)
+    page.wait_for_timeout(265)
     explored = set()
     left, top = region_origin
 
@@ -72,7 +72,7 @@ def reach_collectible(page, terrain, target, region_origin, reach=1):
         for key, point in route:
             page.keyboard.press(key)
             expect_pos(page, *point)
-            page.wait_for_timeout(145)
+            page.wait_for_timeout(265)
             start = point
         if distance(start) <= reach:
             return
@@ -111,7 +111,7 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 for key, x, y in north_route():
                     scout.keyboard.press(key)
                     expect_pos(scout, x, y)
-                    scout.wait_for_timeout(145)
+                    scout.wait_for_timeout(265)
                 # Creation starts only on a real move; wait with normal input.
                 for _ in range(10):
                     scout.keyboard.press("ArrowUp")

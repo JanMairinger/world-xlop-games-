@@ -2,6 +2,7 @@ import type { Direction } from './game-mode';
 import type { Player, Point, World } from './protocol';
 import { clampPitch, inVillage, relativeDirection, settings, wrapHeading, type Quality } from './retro-model';
 import type { RetroRenderer } from './retro-renderer';
+import { adjacent, cardinalStart, WALK_TRAVEL, walkTravel } from './walk';
 
 const edit = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 
@@ -28,7 +29,7 @@ export function mountRetro(options: {
   let heading = 0, pitch = 0, lastCompass = '';
   let quality: Quality = matchMedia('(any-pointer: coarse)').matches ? 'low' : 'normal';
   let previous: Point | undefined, target: Point | undefined, position: Point | undefined;
-  let travelStart = 0;
+  let travelStart = -Infinity, travelDuration = WALK_TRAVEL;
   let raf = 0, frameTime = -Infinity;
 
   qualityControl.value = quality;
@@ -63,7 +64,7 @@ export function mountRetro(options: {
     if (!renderer || !target || document.hidden) return;
     if (now - frameTime < 1000 / settings[quality].fps - 1) { queue(); return; }
     frameTime = now;
-    const t = previous ? Math.min(1, Math.max(0, (now - travelStart) / 96)) : 1;
+    const t = previous ? Math.min(1, Math.max(0, (now - travelStart) / travelDuration)) : 1;
     if (previous && t < 1) {
       position = { x: previous.x + (target.x-previous.x)*t, y: previous.y + (target.y-previous.y)*t };
     } else { position = target; previous = undefined; }
@@ -178,7 +179,7 @@ export function mountRetro(options: {
       const view = module.makeRetroRenderer(options.host, map, () =>
         abort('3D ztratilo přístup ke grafice. Pokračuješ ve 2D.'));
       renderer = view;
-      heading = pitch = 0; frameTime = -Infinity;
+      heading = pitch = 0; frameTime = travelStart = -Infinity;
       position = target = { x: avatar.x, y: avatar.y };
       root.dataset.retroView = 'true';
       controls(view.canvas);
@@ -252,9 +253,11 @@ export function mountRetro(options: {
       if ((pending || renderer) && !inVillage(world, avatar)) {
         abort('Za branou zatím pokračuješ ve 2D na stejné pozici.');
       } else if (renderer && avatar && (avatar.x !== target?.x || avatar.y !== target?.y)) {
-        previous = target && Math.abs(avatar.x-target.x) + Math.abs(avatar.y-target.y) === 1 ? position : undefined;
+        previous = target && position && adjacent(target, avatar) ? cardinalStart(position, target, avatar) : undefined;
         target = { x: avatar.x, y: avatar.y };
-        travelStart = performance.now();
+        const now = performance.now();
+        travelDuration = walkTravel(travelStart, now);
+        travelStart = previous ? now : -Infinity;
       }
       queue(); ui();
     },

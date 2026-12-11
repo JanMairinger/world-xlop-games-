@@ -128,11 +128,17 @@ def exercise(browser, width):
     page.get_by_test_id("return-camera").click()
     expect(board).to_have_attribute("data-follow-id", "")
     assert {"type": "follow_region", "actor_id": "a1"} in packets
+    # The west step was confirmed above. The atlas actions can take less
+    # than a single 250 ms walk interval on a fast runner; the north tap
+    # must begin in the next interval rather than testing a dropped tap.
+    page.wait_for_timeout(265)
+    sent = sum(packet["type"] == "move" for packet in packets)
     if mobile:
         page.get_by_test_id("move-up").tap()
     else:
         page.keyboard.press("ArrowUp")
     expect(board).to_have_attribute("data-y", "-1")
+    assert sum(packet["type"] == "move" for packet in packets) == sent + 1
     expect(board).to_have_attribute("data-region-id", "north")
     expect(title).to_have_text("Severní kraj")
     expect(board).to_have_attribute("data-camera-y", re.compile(r"^-[1-9]\d*$"))
