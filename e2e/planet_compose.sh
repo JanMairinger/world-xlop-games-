@@ -62,7 +62,18 @@ services:
     environment:
       DATABASE_URL: "postgresql://xlop:${POSTGRES_PASSWORD:?disposable fixture password required}@db:5432/xlop_restore"
 YAML
-docker compose -p "$project" --env-file "$fixture/env" -f "$root/compose.yaml" -f "$fixture/restore.yaml" up -d --wait
+restored() { docker compose -p "$project" --env-file "$fixture/env" -f "$root/compose.yaml" -f "$fixture/restore.yaml" "$@"; }
+restored up -d --wait
 phase planet
 test "$baseline_hash" = "$(snapshot xlop_restore)"
 echo "Same profile, memory, lore, signed region/geography, inventory and construction records through migration, restore, rollback and re-upgrade"
+# Test the new game schema only on the already-verified restored copy.
+# Keep the original synthetic database untouched by the new rest event.
+printf 'WORLD_MIND_ENABLED=1\n' >> "$fixture/env"
+restored up -d --wait
+phase mind-start
+restored restart api
+restored up -d --wait
+phase mind-restored
+test "$baseline_hash" = "$(snapshot xlop_world)"
+echo "Existing pairing works with optional needs after planet migration; needs survive restart"

@@ -671,7 +671,7 @@ class Imagination:
             return await self._record(actor, job, proposal["title"], proposal["text"],
                                       on_insert=on_insert)
 
-    async def finish_job(self, actor, job, action):
+    async def finish_job(self, actor, job, action, *, mind_effect=None):
         async with self.lock:
             if not self._current(actor, job):
                 return "rejected"
@@ -683,18 +683,18 @@ class Imagination:
                 return "rejected"
             try:
                 if job.mode == "dialogue" and action.keys() == {"type", "text"} and action["type"] == "chat":
-                    return await self._reply(job, safe_content(action["text"], DIALOGUE_LIMIT))
+                    return await self._reply(job, safe_content(action["text"], DIALOGUE_LIMIT), mind_effect=mind_effect)
                 if (job.mode == "lore" and action.keys() == {"type", "category", "title", "text"}
                     and action["type"] == "lore" and action["category"] == job.context["category"]):
                     return await self._record(actor, job, safe_content(action["title"], 60),
-                                              safe_content(action["text"], 360))
+                                              safe_content(action["text"], 360), mind_effect=mind_effect)
             except ValueError:
                 self._outcome(job, "timeout")
                 return "rejected"
             self._outcome(job, "timeout")
             return "rejected"
 
-    async def _reply(self, job, text):
+    async def _reply(self, job, text, *, mind_effect=None):
         reply = Line.new("ai", text)
         async with await self.store.connect() as conn:
             share, remember = await self._consent(conn, job.world_id, job.profile_id)
@@ -715,10 +715,12 @@ class Imagination:
                         ORDER BY at DESC,id DESC OFFSET %s
                     )
                 """, (job.world_id, job.profile_id, job.world_id, job.profile_id, MEMORY_LIMIT))
+            if mind_effect:
+                await mind_effect(conn, job, "dialogue")
         self._recent_add(job, reply, time.monotonic())
         return "applied"
 
-    async def _record(self, actor, job, title, text, *, on_insert=None):
+    async def _record(self, actor, job, title, text, *, on_insert=None, mind_effect=None):
         try:
             actor_name = safe_content(actor["name"], 24)
         except ValueError:
@@ -745,6 +747,8 @@ class Imagination:
                 """, (job.id, job.world_id, job.civilization_region, job.context["civilization"]["kind"]))
             if row and on_insert:
                 await on_insert(conn)
+            if row and mind_effect:
+                await mind_effect(conn, job, "legend")
         return "applied" if row else "rejected"
 
     async def lore(self, request: Request):

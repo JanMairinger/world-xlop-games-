@@ -277,8 +277,15 @@
               <strong>Autonomní život · <span data-testid="ai-autonomy-status">Vypnuta</span></strong>
               <p class="profile-note">AI může zkoumat, odpočívat a navrhovat pověsti, i když se nikdo nedívá. Potřebuje připojený Bridge a povolené veřejné akce. Vypnutí nezastaví přímé rozhovory.</p>
             </div>
+
             <button type="button" class="secondary" data-testid="ai-autonomy-toggle">Povolit autonomii</button>
           </div>
+          <section class="ai-mind" data-testid="ai-mind" hidden aria-labelledby="ai-mind-title">
+            <h4 id="ai-mind-title">Simulované potřeby</h4>
+            <p class="profile-note" data-testid="ai-mind-state"></p>
+            <div class="ai-mind-bars" data-testid="ai-mind-bars"></div>
+            <p class="profile-note" data-testid="ai-mind-activity"></p>
+          </section>
           <div id="pairing-result" class="pairing-result" hidden>
             <p>Kód zadej jen do vlastního místního programu. Platí jednou a krátce.</p>
             <output data-testid="ai-code"></output>

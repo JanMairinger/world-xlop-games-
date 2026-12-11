@@ -1,0 +1,112 @@
+{
+  "environment": "Linux; cloud Xeon Platinum 8573C; PostgreSQL 17.12; Uvicorn; no GPU",
+  "method": "Same process/configuration except feature flag, two fresh DBs; no game clients; controlled north_path answer, one decision and eight actual steps; sampled every 100 ms through PostgreSQL, p95 nearest rank, no model inference in benchmark",
+  "legacy": {
+    "enabled": false,
+    "path": [
+      [
+        14,
+        15
+      ],
+      [
+        15,
+        15
+      ],
+      [
+        15,
+        14
+      ],
+      [
+        15,
+        13
+      ],
+      [
+        15,
+        12
+      ],
+      [
+        15,
+        11
+      ],
+      [
+        15,
+        10
+      ],
+      [
+        15,
+        9
+      ],
+      [
+        15,
+        8
+      ]
+    ],
+    "offered_model_turns_used": 1,
+    "seconds_to_arrival": 35.924,
+    "move_spacing_ms_p50": 5129.1,
+    "move_spacing_ms_p95_nearest_rank": 5149.0,
+    "api_cpu_s": 0.15,
+    "api_peak_rss_kib": 84712,
+    "db_before_bytes": 9156275,
+    "db_growth_bytes": 49152,
+    "rows_written": {
+      "xlop_life_state": 11,
+      "xlop_life_chronicle": 3,
+      "xlop_mind_state": 0
+    }
+  },
+  "mind": {
+    "enabled": true,
+    "path": [
+      [
+        14,
+        15
+      ],
+      [
+        15,
+        15
+      ],
+      [
+        15,
+        14
+      ],
+      [
+        15,
+        13
+      ],
+      [
+        15,
+        12
+      ],
+      [
+        15,
+        11
+      ],
+      [
+        15,
+        10
+      ],
+      [
+        15,
+        9
+      ],
+      [
+        15,
+        8
+      ]
+    ],
+    "offered_model_turns_used": 1,
+    "seconds_to_arrival": 35.888,
+    "move_spacing_ms_p50": 5130.7,
+    "move_spacing_ms_p95_nearest_rank": 5142.5,
+    "api_cpu_s": 0.15,
+    "api_peak_rss_kib": 86020,
+    "db_before_bytes": 9189043,
+    "db_growth_bytes": 122880,
+    "rows_written": {
+      "xlop_life_state": 10,
+      "xlop_life_chronicle": 2,
+      "xlop_mind_state": 11
+    }
+  }
+}

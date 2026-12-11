@@ -16,6 +16,8 @@ from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebS
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 
+from .mind import FEATURE as MIND_FEATURE, Event as MindEvent, elapsed_ms
+
 PAIR_SECONDS = 120
 LEASE_SECONDS = 7 * 86400
 MODEL_TIMEOUT = 30
@@ -194,6 +196,7 @@ class Active:
     life_state: object = None
     life_enabled: bool = False
     life_epoch: int = 0
+    mind_connected: bool = False
 
 
 class CompanionService:
@@ -328,7 +331,16 @@ class CompanionService:
         profile = await self._profile(request)
         async with await self.store.connect() as conn:
             row = await self._owner_row(conn, profile)
-        return {"companion": self._public(row)}
+            result = self._public(row)
+            if result is not None and self.life and self.life.mind:
+                current = self.active.get(result["id"])
+                enabled = bool(current and current.mind_connected and current.life_enabled)
+                details = await self.life.mind_profile(conn, self._actor(row), current.life_state if current else None,
+                                                       enabled=enabled)
+                details["status"] = ("paused" if row["paused"] or not row["sharing"] or not row["autonomy_enabled"]
+                    else "offline" if not current else "unsupported" if not current.mind_connected else "active")
+                result["mind"] = details
+        return {"companion": result}
 
     async def put(self, request: Request):
         profile = await self._profile(request)
@@ -367,6 +379,7 @@ class CompanionService:
         body = await self._body(request)
         if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
             raise HTTPException(422, "Invalid autonomy setting")
+        checkpoint = None
         async with self.lock:
             async with await self.store.connect() as conn:
                 existing = await self._owner_row(conn, profile)
@@ -378,6 +391,11 @@ class CompanionService:
                         UPDATE xlop_companion SET autonomy_enabled=%s WHERE id=%s AND world_id=%s
                     """, (enabled, existing["id"], profile["worldId"]))
                     if not enabled:
+                        live = self.active.get(str(existing["id"]))
+                        if live and live.mind_connected and live.life_state.mind_clock is not None:
+                            checkpoint = await self.life.mind.update(
+                                conn, live.actor, elapsed_ms(live.life_state.mind_clock, time.monotonic()), time.time(),
+                                rest_until=0, legend_cycle=None)
                         await conn.execute("""
                             UPDATE xlop_life_state SET goal=NULL,cycle=NULL,lore_site=NULL
                             WHERE actor_id=%s AND world_id=%s
@@ -388,8 +406,12 @@ class CompanionService:
             if current is not None and current.life_state is not None and enabled != current.life_enabled:
                 current.life_enabled = enabled
                 current.life_epoch += 1
+                if current.mind_connected:
+                    current.life_state.mind_clock = time.monotonic() if enabled else None
                 if not enabled:
                     state = current.life_state
+                    if checkpoint is not None:
+                        state.mind = checkpoint
                     state.goal = state.cycle = state.lore_site = None
                     state.blocked = 0
                     await self.life.view(current.actor, state, running=False)
@@ -529,6 +551,7 @@ class CompanionService:
         accepted = False
         protocols = ws.scope.get("subprotocols", ())
         v3 = self.life is not None and BRIDGE_V3 in protocols
+        mind_connected = bool(v3 and self.life.mind and MIND_FEATURE in protocols)
         enhanced = self.imagination is not None and (v3 or BRIDGE_V2 in protocols)
         job = None
         close_code = CLOSE_LEASE
@@ -546,14 +569,16 @@ class CompanionService:
                     await self._unavailable(ws, 503, "World bridge capacity reached")
                     return
                 actor = self._live_actor(row, enhanced)
-                state = await self.life.load(actor) if v3 else None
+                state = await self.life.load(actor, mind=mind_connected) if v3 else None
+                if mind_connected and row["autonomy_enabled"]:
+                    state.mind_clock = time.monotonic()
                 context = await self.on_actor(actor, {"type": "connect"} | (
                     {"x": state.x, "y": state.y} if state else {}))
                 if context is None:
                     await self._unavailable(ws, 503, "World temporarily unavailable")
                     return
                 current = Active(actor, enhanced=enhanced, life_state=state,
-                                 life_enabled=bool(state and row["autonomy_enabled"]))
+                                 life_enabled=bool(state and row["autonomy_enabled"]), mind_connected=mind_connected)
                 self.active[key] = current
                 await ws.accept(subprotocol=BRIDGE_V3 if v3 else BRIDGE_V2 if enhanced else None)
                 accepted = True
@@ -782,7 +807,19 @@ class CompanionService:
                                 self.action_windows.setdefault(key, deque()), MAX_ACTIONS, ACTION_WINDOW, now):
                             reason = "rate_limit"
                         elif job is not None:
-                            status = await self.imagination.finish_job(actor, job, proposal)
+                            updated = None
+
+                            async def mind_effect(conn, active_job, event):
+                                nonlocal updated
+                                updated = await self.life.mind.update(conn, actor, 0, time.time(),
+                                    event=MindEvent(event, f"{active_job.id}:{event}"))
+
+                            if state.mind_clock is not None and current.life_enabled and current.life_epoch == epoch:
+                                status = await self.imagination.finish_job(actor, job, proposal, mind_effect=mind_effect)
+                            else:
+                                status = await self.imagination.finish_job(actor, job, proposal)
+                            if status == "applied" and updated is not None:
+                                state.mind = updated
                             reason = status if status in {"applied", "idle"} else "not_applied"
                             # If a consent change or timeout removed this job, no
                             # reply can be committed or synthesized.

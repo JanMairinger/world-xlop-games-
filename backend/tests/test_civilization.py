@@ -146,8 +146,19 @@ def test_inspect_validates_server_position_rate_and_plan_identity(database, monk
     from world.app import create_app
 
     store, _ = database
-    monkeypatch.setenv("WORLD_GENESIS_SEED", "buildings-inspect")
+    # Region DNA also depends on the world UUID. Reuse the known northern
+    # settlement fixture instead of asking a random world to contain a building.
+    monkeypatch.setenv("WORLD_GENESIS_SEED", "fixture")
     monkeypatch.delenv("WORLD_DNA_OLLAMA_URL", raising=False)
+
+    async def pin_world():
+        await prepare(store)
+        async with await store.connect() as conn:
+            await conn.execute("""
+                UPDATE xlop_instance_identity SET namespace_id=%s WHERE map_id='gemma-village'
+            """, ("213fb84e-f282-4bc4-a105-32af1cbe6ecc",))
+
+    asyncio.run(pin_world())
     clock = SimpleNamespace(now=0.0)
     app = create_app(store=store, clock=lambda: clock.now, allowed_origins=frozenset({HEADERS["Origin"]}))
 

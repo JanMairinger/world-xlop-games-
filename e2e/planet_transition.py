@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import time
 
+from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
 from test_infinite_play import north_route
@@ -74,8 +75,6 @@ def seed(state, terrain):
     saved = json.loads(state.read_text())
     aid = saved["profile"]["id"]
     owner = login(saved)
-    from websockets.exceptions import InvalidStatus
-
     for attempt in range(20):
         try:
             model = local_bridge(saved["lease"])
@@ -124,6 +123,42 @@ def verify(state, terrain, enabled):
         advance(ws, aid, 0, -1, (14, -1))
 
 
+def mind_after_restore(state, terrain, *, start):
+    """Reuse the original pairing lease, on the restored database only."""
+    from mind_acceptance import mind, mind_bridge
+    from test_life import AUTONOMY, CHRONICLE, result, task
+
+    saved = json.loads(state.read_text())
+    owner = login(saved)
+    evidence = terrain.with_suffix(".mind")
+    if start:
+        assert mind(owner)["savedAt"] is None
+        owner.success("PUT", AUTONOMY, {"enabled": True})
+        for attempt in range(20):
+            try:
+                model = mind_bridge(saved["lease"])
+                break
+            except InvalidStatus as exc:
+                if exc.response.status_code != 409 or attempt == 19:
+                    raise
+                time.sleep(.2)
+        with model:
+            # A pre-upgrade rest may still have its persisted cooldown.
+            offer = task(model, "goal", timeout=65)
+            assert "mind" in offer["context"]
+            assert {"rest", "wait"} <= {choice["id"] for choice in offer["context"]["choices"]}
+            assert result(model, offer, {"type": "goal", "goal_id": "rest"}) == "applied"
+            owner.success("PUT", AUTONOMY, {"enabled": False})
+        paused = mind(owner)
+        assert paused["status"] == "paused" and paused["last"] == "rest" and paused["savedAt"]
+        evidence.write_text(json.dumps(paused))
+    else:
+        verify(state, terrain, enabled=True)
+        assert mind(owner) == json.loads(evidence.read_text())
+        assert any(row["actor_id"] == saved["actor"] and row["kind"] == "rest"
+                   for row in owner.success("GET", CHRONICLE)["entries"])
+
+
 if __name__ == "__main__":
     safe_origin(BASE)
     phase, state_path, tile_path = sys.argv[1:]
@@ -132,6 +167,8 @@ if __name__ == "__main__":
         seed(state, terrain)
     elif phase in {"baseline", "planet"}:
         verify(state, terrain, enabled=phase == "planet")
+    elif phase in {"mind-start", "mind-restored"}:
+        mind_after_restore(state, terrain, start=phase == "mind-start")
     else:
-        raise SystemExit("Expected seed, baseline or planet")
+        raise SystemExit("Unknown isolated transition phase")
     print(f"Planet Genesis {phase}: world, memory, pairing, position, tile hash and gates preserved")
