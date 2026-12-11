@@ -47,17 +47,17 @@ Chromium headless + SwiftShader, lokální testovací Xeon Platinum 8573C,
 stejné 36krokové trasy. FPS neodvozujeme z callbacků: „snímky s pohybem“
 srovnávají skutečnou změnu polohy kamery při stejném vzorkování v době
 mezi potvrzeními (Low stále kreslí max. 30 fps). Perf/heap jsou krátké
-vzorky, ne příslib zrychlení. Všechny pokusy dostaly potvrzení, bez
+vzorky ze sdíleného stroje, ne důkaz zrychlení nebo stejné spotřeby. Všechny pokusy dostaly potvrzení, bez
 přidaných pohybových paketů.
 
 | Metoda | 2D před → po | 3D dotyk Low před → po |
 | --- | ---: | ---: |
-| Medián rozestupu potvrzených kroků | 179,6 → 251,3 ms | 179,6 → 250,7 ms |
-| p95 rozestupu potvrzených kroků | 194,0 → 266,4 ms | 201,4 → 258,9 ms |
-| Podíl vzorkovaných snímků s posunem kamery | 56,7 → 91,9 % | 37,3 → 49,7 % |
-| p95 rozestupu vzorků prohlížeče | 16,7 → 16,8 ms | 16,7 → 16,7 ms |
-| Hlavní vlákno prohlížeče (TaskDuration) | 13,99 → 6,01 % | 6,53 → 6,79 % |
-| JS heap na konci | 6,31 → 6,28 MiB | 7,45 → 6,02 MiB |
-| CPU API za trasu / RSS API na konci | 0,10 → 0,12 s / 50,8 MiB v obou | 0,10 s a 51,3 MiB v obou |
+| Medián rozestupu potvrzených kroků | 179,6 → 251,4 ms | 179,6 → 251,1 ms |
+| p95 rozestupu potvrzených kroků | 194,0 → 283,4 ms | 201,4 → 315,4 ms |
+| Podíl vzorkovaných snímků s posunem kamery | 56,7 → 89,1 % | 37,3 → 49,7 % |
+| p95 rozestupu vzorků prohlížeče | 16,7 → 16,8 ms | 16,7 → 16,8 ms |
+| Hlavní vlákno prohlížeče (TaskDuration) | 13,99 → 16,60 % | 6,53 → 9,33 % |
+| JS heap na konci | 6,31 → 6,27 MiB | 7,45 → 6,27 MiB |
+| CPU API za trasu / RSS API na konci | 0,10 → 0,13 s / 50,8 MiB v obou | 0,10 → 0,13 s / 51,3 MiB v obou |
 
 [Úplný výstup](walk-benchmark.json).

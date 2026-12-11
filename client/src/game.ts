@@ -5,7 +5,7 @@ import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spr
 import { mapBounds, type Civilization, type Player, type Point, type Region, type World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
-type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number; walkAt: number };
+type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
 export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
@@ -23,6 +23,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     private rendered = new Map<string, Actor>();
     private terrain = new Map<string, Phaser.GameObjects.Image>();
     private own?: Actor;
+    private ownWalkAt = -Infinity;
     private ready = false;
     private tiny = false;
     private gateMarks = new Map<string, Phaser.GameObjects.Image>();
@@ -224,6 +225,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
 
     snapActors() {
       if (!this.ready) return;
+      this.ownWalkAt = -Infinity;
       for (const info of this.rendered.values()) {
         this.tweens.killTweensOf(info.actor);
         const pos = centerTile({ x: info.gridX, y: info.gridY });
@@ -262,7 +264,8 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
           }).setOrigin(.5, 1);
           const actor = this.add.container(pos.x, pos.y, [sprite, title]);
           actor.setDepth((mine ? 10000 : 10) + player.y - limits.minY);
-          info = { actor, sprite, label: title, gridX: player.x, gridY: player.y, walkAt: -Infinity };
+          info = { actor, sprite, label: title, gridX: player.x, gridY: player.y };
+          if (mine) this.ownWalkAt = -Infinity;
           this.rendered.set(player.id, info);
         } else {
           info.label.setText(label);
@@ -273,12 +276,12 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
               const start = cardinalStart(info.actor, centerTile({ x: info.gridX, y: info.gridY }), pos);
               info.actor.setPosition(start.x, start.y);
               const now = performance.now();
-              const duration = mine ? walkTravel(info.walkAt, now) : 96;
-              info.walkAt = now;
+              const duration = mine ? walkTravel(this.ownWalkAt, now) : 96;
+              if (mine) this.ownWalkAt = now;
               this.tweens.add({ targets: info.actor, ...pos, duration, ease: 'Linear' });
             } else {
               // Teleports and gates are not traversable intermediate tiles.
-              info.walkAt = -Infinity;
+              if (mine) this.ownWalkAt = -Infinity;
               info.actor.setPosition(pos.x, pos.y);
             }
             info.gridX = player.x; info.gridY = player.y;
