@@ -8,6 +8,7 @@ const needLabels = {
 type Need = keyof typeof needLabels;
 type Mind = {
   scores: Record<Need, number>; status: 'active' | 'paused' | 'offline' | 'unsupported';
+  phase?: 'active' | 'recovering' | 'waiting' | null; restAt?: number; resumeAt?: number;
   last: string | null; savedAt: string | null; goal: string | null; nextDecisionAt: number | null;
 };
 type Companion = {
@@ -112,11 +113,15 @@ export function mountProfile(handlers: {
     const timeLabel = (t: Date) => new Intl.DateTimeFormat('cs-CZ', {hour:'2-digit', minute:'2-digit', second:'2-digit'}).format(t);
     const saved = mind.savedAt ? new Date(mind.savedAt) : null;
     const next = mind.nextDecisionAt == null ? null : new Date(mind.nextDecisionAt * 1000);
-    el('[data-testid=ai-mind-state]').textContent = state[mind.status] + (saved ? ' · ' + timeLabel(saved) : '');
+    const phases = {active: 'Aktivita', recovering: 'Odpočinek', waiting: 'Čeká na dostupnou činnost'};
+    const label = mind.status === 'active' && mind.phase ? phases[mind.phase] : state[mind.status];
+    el('[data-testid=ai-mind-state]').textContent = label + (saved ? ' · ' + timeLabel(saved) : '');
     el('[data-testid=ai-mind-activity]').textContent = [
       mind.goal ? 'Zvolený cíl: ' + mind.goal : 'Bez zvoleného cíle',
       mind.last && Object.hasOwn(events, mind.last) ? 'Poslední činnost: ' + events[mind.last] : '',
       next ? 'Další možnost volby od ' + timeLabel(next) : '',
+      mind.restAt !== undefined && mind.resumeAt !== undefined ?
+        `Odpočinek od únavy ${mind.restAt}/100, aktivita zpět při ${mind.resumeAt}/100` : '',
     ].filter(Boolean).join(' · ');
   }
 

@@ -30,6 +30,7 @@ class Mind:
     rest_remaining: int = 0
     legend_cycle: str | None = None
     saved_at: str | None = None
+    recovering: bool = False
 
     def scores(self):
         return dict(zip(FIELDS, ((n + UNIT // 2) // UNIT for n in self.units)))
@@ -44,7 +45,7 @@ def elapsed_ms(previous, current):
     return int(min(current - previous, MAX_ACTIVE_MS / 1000) * 1000)
 
 
-def evolve(mind, active_ms, wall, *, event=None, rest_until=KEEP, legend_cycle=KEEP):
+def evolve(mind, active_ms, wall, *, event=None, rest_until=KEEP, legend_cycle=KEEP, recovering=KEEP):
     """Time is online, bounded and supplied from the live monotonic clock only."""
     dt = min(MAX_ACTIVE_MS, max(0, active_ms))
     if event is not None:
@@ -79,7 +80,8 @@ def evolve(mind, active_ms, wall, *, event=None, rest_until=KEEP, legend_cycle=K
                    rest_until=mind.rest_until if rest_until is KEEP else rest_until,
                    rest_remaining=mind.rest_remaining - rest if rest_until is KEEP else
                        int(max(0, min(45_000, (rest_until - wall) * 1000))),
-                   legend_cycle=mind.legend_cycle if legend_cycle is KEEP else legend_cycle)
+                   legend_cycle=mind.legend_cycle if legend_cycle is KEEP else legend_cycle,
+                   recovering=mind.recovering if recovering is KEEP else recovering)
 
 
 class MindStore:
@@ -95,11 +97,15 @@ class MindStore:
                 events text[] NOT NULL CHECK (cardinality(events)<=32),
                 last text CHECK (last IN ('move','visit','blocked','rest','legend','build','dialogue')),
                 rest_until double precision NOT NULL DEFAULT 0,
+                recovering boolean NOT NULL DEFAULT false,
                 rest_remaining integer NOT NULL DEFAULT 0 CHECK (rest_remaining BETWEEN 0 AND 45000),
                 legend_cycle uuid,
                 saved_at timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (world_id, actor_id)
             )
+        """)
+        await conn.execute("""
+            ALTER TABLE xlop_mind_state ADD COLUMN IF NOT EXISTS recovering boolean NOT NULL DEFAULT false
         """)
 
     @staticmethod
@@ -108,15 +114,15 @@ class MindStore:
 
     async def read(self, conn, actor, *, lock=False):
         result = await conn.execute("""
-            SELECT units,seen,events,last,rest_until,rest_remaining,legend_cycle,saved_at
+            SELECT units,seen,events,last,rest_until,rest_remaining,legend_cycle,saved_at,recovering
             FROM xlop_mind_state WHERE world_id=%s AND actor_id=%s
         """ + (" FOR UPDATE" if lock else ""), self._keys(actor))
         row = await result.fetchone()
         if row is None:
             return None
-        units, seen, events, last, rest_until, remaining, cycle, stamp = row
+        units, seen, events, last, rest_until, remaining, cycle, stamp, recovering = row
         return Mind(tuple(units), tuple(seen), tuple(events), last, rest_until, remaining,
-                    str(cycle) if cycle else None, stamp.isoformat())
+                    str(cycle) if cycle else None, stamp.isoformat(), recovering)
 
     async def update(self, conn, actor, active_ms, wall, **changes):
         old = await self.read(conn, actor, lock=True)
@@ -135,8 +141,8 @@ class MindStore:
             return old
         stamp, = await (await conn.execute("""
             UPDATE xlop_mind_state SET units=%s,seen=%s,events=%s,last=%s,rest_until=%s,rest_remaining=%s,
-                legend_cycle=%s,saved_at=clock_timestamp()
+                legend_cycle=%s,recovering=%s,saved_at=clock_timestamp()
             WHERE world_id=%s AND actor_id=%s RETURNING saved_at
         """, (list(row.units), list(row.seen), list(row.events), row.last, row.rest_until,
-              row.rest_remaining, row.legend_cycle, *self._keys(actor)))).fetchone()
+              row.rest_remaining, row.legend_cycle, row.recovering, *self._keys(actor)))).fetchone()
         return replace(row, saved_at=stamp.isoformat())

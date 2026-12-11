@@ -414,6 +414,7 @@ class CompanionService:
                         state.mind = checkpoint
                     state.goal = state.cycle = state.lore_site = None
                     state.blocked = 0
+                    state.waiting = False
                     await self.life.view(current.actor, state, running=False)
                 current.wake.set()
         return {"companion": self._public(row)}
@@ -833,6 +834,8 @@ class CompanionService:
                         await self.imagination.drop_job(actor, job)
                         job = None
                     if autonomous is not None:
+                        if current.life_enabled and current.life_epoch == epoch:
+                            self.life.note_result(state, autonomous, status)
                         self.life.release(actor)
                         autonomous = None
                     await self.life.view(actor, state, running=current.life_enabled)

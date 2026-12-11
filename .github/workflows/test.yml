@@ -91,6 +91,17 @@ jobs:
           trap 'mind logs --no-color --tail 40; mind down --volumes --remove-orphans' EXIT
           mind up --build --detach --wait
           python -m unittest discover -s e2e -p mind_acceptance.py -v
+      - name: Verify server-controlled AI lifecycle on PostgreSQL, desktop and mobile
+        env:
+          XLOP_E2E_URL: http://127.0.0.1:4187
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4187\nWORLD_MIND_ENABLED=1\nWORLD_MIND_LIFECYCLE=1\n' "$(openssl rand -hex 24)" > .env.lifecycle
+          lifecycle() { docker compose -p xlop-world-lifecycle --env-file .env.lifecycle "$@"; }
+          trap 'lifecycle logs --no-color --tail 40; lifecycle down --volumes --remove-orphans' EXIT
+          lifecycle up --build --detach --wait
+          python -m unittest discover -s e2e -p lifecycle_acceptance.py -v
       - name: Start isolated local stack from a restrictive checkout
         run: |
           umask 077

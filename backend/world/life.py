@@ -8,10 +8,12 @@ from dataclasses import dataclass, field, replace
 from fastapi import APIRouter, Request
 
 from . import planner
-from .mind import Event as MindEvent, Mind, MindStore, elapsed_ms
+from .mind import Event as MindEvent, Mind, MindStore, UNIT, elapsed_ms
 
 STEP_SECONDS = 5.1  # At most 12 steps per minute, like the existing bridge quota.
 REST_SECONDS = 45
+RECOVERY_START = 70
+RECOVERY_END = 20
 RETRY_SECONDS = 30
 MAX_BLOCKS = 3
 LORE_COOLDOWN = 6 * 3600
@@ -39,6 +41,7 @@ class LifeState:
     display: tuple = field(default_factory=tuple)
     mind: Mind | None = None
     mind_clock: float | None = None
+    waiting: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,7 @@ class Life:
         self.genesis_state = None
         self.builder = None
         self.mind = None
+        self.lifecycle = False
         self.inference = deque()
         self.busy = None
         self.router = APIRouter(prefix="/api/v1")
@@ -64,6 +68,7 @@ class Life:
     async def initialize(self, world, genesis_state=None):
         self.world, self.genesis_state = world, genesis_state
         self.mind = MindStore() if os.getenv("WORLD_MIND_ENABLED") == "1" else None
+        self.lifecycle = self.mind is not None and os.getenv("WORLD_MIND_LIFECYCLE") == "1"
         self.inference.clear()
         self.busy = None
         async with await self.store.connect() as conn:
@@ -110,10 +115,21 @@ class Life:
         now = time.time()
         site = self.sites().get(state.goal) if state and state.goal else None
         resting = enabled and data.rest_until > now
-        return {"scores": data.scores(), "last": data.last, "savedAt": data.saved_at,
-                "goal": site.label if site else "Odpočinek" if resting else
-                    "Vytvořit legendu" if state and data.legend_cycle == state.cycle and state.cycle else None,
-                "nextDecisionAt": state.ready if state and not state.goal and state.ready > now else None}
+        if self.lifecycle:
+            resting = resting and data.recovering
+        goal = site.label if site else "Odpočinek" if resting else None
+        if self.lifecycle and enabled and data.recovering:
+            goal = "Odpočinek" if resting else None
+        elif goal is None and state and state.cycle and data.legend_cycle == state.cycle:
+            goal = "Vytvořit legendu"
+        details = {"scores": data.scores(), "last": data.last, "savedAt": data.saved_at,
+                   "goal": goal, "nextDecisionAt": state.ready if state and not state.goal and
+                   state.ready > now and not (self.lifecycle and data.recovering) else None}
+        if self.lifecycle:
+            details.update(phase=None if not enabled else "recovering" if data.recovering else
+                           "waiting" if state and state.waiting else "active",
+                           restAt=RECOVERY_START, resumeAt=RECOVERY_END)
+        return details
 
     async def chronicle(self, request: Request):
         self.identity.check_origin(request)
@@ -156,7 +172,7 @@ class Life:
             )
         """, (actor["worldId"], actor["worldId"], HISTORY_LIMIT))
 
-    async def save(self, actor, state, *, kinds=(), place=None, mind_event=None, mind_changes=None):
+    async def save(self, actor, state, *, kinds=(), place=None, mind_event=None, mind_changes=None, chronicle_cycle=None):
         mark = max(state.mind_clock, time.monotonic()) if state.mind_clock is not None else None
         needs = None
         async with await self.store.connect() as conn:
@@ -170,7 +186,7 @@ class Life:
             """, (actor["worldId"], actor["id"], state.x, state.y, state.goal, state.cycle, state.ready,
                   state.lore_at, state.lore_site, list(state.recent), state.next_step, state.steps))
             if kinds:
-                await self._events(conn, actor, state.cycle, kinds, place)
+                await self._events(conn, actor, chronicle_cycle or state.cycle, kinds, place)
             if mark is not None:
                 needs = await self.mind.update(conn, actor, elapsed_ms(state.mind_clock, mark), time.time(),
                                                event=mind_event, **(mind_changes or {}))
@@ -183,8 +199,12 @@ class Life:
     async def view(self, actor, state, *, running=True, replying=False):
         site = self.sites().get(state.goal) if running else None
         rest_until = state.mind.rest_until if state.mind_clock is not None else state.ready
-        status = ("replying" if replying else "exploring" if site else
-                  "resting" if running and rest_until > time.time() else "idle")
+        resting = running and rest_until > time.time()
+        if self.lifecycle and state.mind_clock is not None:
+            resting = resting and state.mind.recovering
+            if resting:
+                site = None  # The route remains persisted, but is not in progress.
+        status = ("replying" if replying else "exploring" if site else "resting" if resting else "idle")
         display = status, site.label if site else None
         if state.display != display:
             await self.on_actor(actor, {"type": "life_status", "status": status, "label": display[1]})
@@ -222,11 +242,56 @@ class Life:
                 await self.save(actor, candidate, mind_changes={"legend_cycle": turn.cycle})
                 self._swap(state, candidate)
 
+    async def _recover(self, actor, state, now):
+        """Check hysteresis only between actions. Keep a suspended route intact."""
+        if not (self.lifecycle and state.mind_clock is not None):
+            return None
+        mind = state.mind
+        if mind.recovering and mind.rest_until > now:
+            await self.view(actor, state)
+            return min(30, max(.05, mind.rest_until - now))
+        if not mind.recovering and mind.units[-1] < RECOVERY_START * UNIT:
+            if mind.rest_until:
+                # A pre-policy voluntary rest may have left an old timestamp;
+                # invalidate it without inventing a new chronicle event.
+                candidate = replace(state, ready=min(state.ready, now) if not state.goal else state.ready)
+                await self.save(actor, candidate, mind_changes={"rest_until": 0})
+                self._swap(state, candidate)
+            return None
+        if mind.recovering:
+            # Commit actual online time from the previous chunk before deciding
+            # whether more recovery is needed. No offline/paused catch-up.
+            candidate = replace(state)
+            await self.save(actor, candidate)
+            self._swap(state, candidate)
+            if state.mind.units[-1] <= RECOVERY_END * UNIT:
+                candidate = replace(state, ready=min(state.ready, now), waiting=False)
+                await self.save(actor, candidate, mind_changes={"recovering": False, "rest_until": 0})
+                self._swap(state, candidate)
+                return None
+        start = not mind.recovering
+        cycle = str(uuid.uuid4()) if start else None
+        candidate = replace(state, waiting=False)
+        await self.save(actor, candidate, kinds=("rest",) if start else (),
+                        mind_event=MindEvent("rest", f"{cycle}:rest") if start else None,
+                        mind_changes={"recovering": True, "rest_until": now+REST_SECONDS},
+                        chronicle_cycle=cycle)
+        self._swap(state, candidate)
+        await self.view(actor, state)
+        return min(30, REST_SECONDS)
+
+    def note_result(self, state, turn, status):
+        if self.lifecycle and state.mind_clock is not None and turn.mode == "goal":
+            state.waiting = status != "applied"
+
     async def tick(self, actor, state, values):
         """One bounded step or request. No model call for movement/rest."""
         now = time.time()
         here = values["x"], values["y"]
         occupied = values.get("occupied", ())
+        recovery_delay = await self._recover(actor, state, now)
+        if recovery_delay is not None:
+            return None, recovery_delay
         if state.goal:
             await self.view(actor, state)
             if state.next_step > now:
@@ -307,7 +372,8 @@ class Life:
     async def _mind_offer(self, actor, state, now, here, occupied):
         if not self._budget(now):
             return None, 15
-        choices = [{"id": "rest", "label": "Odpočinout si"}, {"id": "wait", "label": "Zůstat v klidu"}]
+        choices = [] if self.lifecycle else [
+            {"id": "rest", "label": "Odpočinout si"}, {"id": "wait", "label": "Zůstat v klidu"}]
         if state.lore_at <= now and state.recent and (last := self.sites().get(state.recent[-1])) and last.tile == here:
             choices.append({"id": "write_legend", "label": "Vytvořit legendu"})
         offer = None
@@ -317,10 +383,15 @@ class Life:
                 from .construction import CHOICES
                 choices.extend({"id": key, "label": label} for key, (_, label) in CHOICES.items())
         feasible = planner.choices(self.world, here, occupied, tuple(reversed(state.recent)))
-        reserved = {option["id"] for option in choices} | {"write_legend", "build_house", "build_well"}
+        reserved = {"rest", "wait", "write_legend", "build_house", "build_well"}
         choices.extend(planner.public_choice(site) for site in feasible if site.id not in reserved)
+        if not choices:
+            candidate = replace(state, x=here[0], y=here[1], ready=now+RETRY_SECONDS, waiting=True)
+            await self.save(actor, candidate)
+            self._swap(state, candidate)
+            return None, RETRY_SECONDS
         candidate = replace(state, x=here[0], y=here[1], ready=now+RETRY_SECONDS,
-                            cycle=str(uuid.uuid4()), lore_site=None, steps=0)
+                            cycle=str(uuid.uuid4()), lore_site=None, steps=0, waiting=False)
         await self.save(actor, candidate, mind_changes={"legend_cycle": None})
         self._swap(state, candidate)
         self._reserve(actor, now)
@@ -332,7 +403,7 @@ class Life:
         state.next_step = now + STEP_SECONDS
         if state.blocked >= MAX_BLOCKS:
             candidate = replace(state, goal=None, cycle=None, lore_site=None,
-                                ready=now+RETRY_SECONDS, blocked=0)
+                                ready=now+RETRY_SECONDS, blocked=0, waiting=self.lifecycle)
             await self.save(actor, candidate, mind_event=MindEvent("blocked", f"{state.cycle}:blocked"))
             self._swap(state, candidate)
 
@@ -354,6 +425,9 @@ class Life:
         if not state.cycle or turn.cycle != state.cycle:
             return "rejected", "expired"
         kind = proposal["type"]
+        if (self.lifecycle and state.mind_clock is not None and kind == "goal"
+                and proposal["goal_id"] in {"rest", "wait"}):
+            return "rejected", "invalid"
         if kind == "idle":
             return "idle", "idle"
         if turn.construction is not None and (state.mind_clock is None or proposal.get("goal_id") in {
