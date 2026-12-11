@@ -5,7 +5,7 @@ import { mapBounds, type Civilization, type Player, type Point, type Region, typ
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; setQuest(point?: Point): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
@@ -18,6 +18,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   const centerTile = (pt: Point) => ({ x: (pt.x + .5) * size, y: (pt.y + .5) * size });
   let players: Player[] = [], selfId = '', following = '';
   let civilization: Civilization | undefined, civicSignature = '';
+  let questPoint: Point | undefined;
   class GemmaScene extends Phaser.Scene {
     private rendered = new Map<string, Actor>();
     private terrain = new Map<string, Phaser.GameObjects.Image>();
@@ -27,6 +28,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     private gateMarks = new Map<string, Phaser.GameObjects.Image>();
     private gateLabel?: Phaser.GameObjects.Text;
     private civic?: Phaser.GameObjects.Graphics;
+    private questMark?: Phaser.GameObjects.Graphics;
     private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
 
     constructor() { super({ key: 'gemma-village' }); }
@@ -66,12 +68,21 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         this.ready = false;
       });
       this.civic = this.add.graphics().setDepth(2);
+      this.questMark = this.add.graphics().setDepth(5);
+      this.drawQuest();
       this.ready = true;
       this.drawCivilization();
       for (const region of regions.values()) this.drawRegion(region);
       this.refreshGateMarks();
       this.onResize();
       this.refreshActors();
+    }
+
+    drawQuest() {
+      const graphics = this.questMark;
+      graphics?.clear();
+      if (!graphics || !questPoint) return;
+      graphics.lineStyle(2, 0xffd88f, .95).strokeRect(questPoint.x * size + 2, questPoint.y * size + 2, size - 4, size - 4);
     }
 
     removeRegion(id: string) {
@@ -319,6 +330,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       civilization = next;
       scene.drawCivilization();
     },
+    setQuest(point) { questPoint = point; scene.drawQuest(); },
     visible(active) {
       if (!game.isBooted) return;
       game.input.enabled = active;

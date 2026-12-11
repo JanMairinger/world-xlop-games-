@@ -79,6 +79,26 @@ jobs:
         run: |
           python -m pip install -r e2e/requirements.txt
           python -m playwright install --with-deps chromium
+      - name: Play Echo Explorer with no AI in a disposable world
+        env:
+          XLOP_E2E_URL: http://127.0.0.1:4186
+          XLOP_E2E_RESTART: docker compose -p xlop-explorer --env-file .env.explorer restart api
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir -p e2e/artifacts
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4186\n' "$(openssl rand -hex 24)" > .env.explorer
+          expedition() { docker compose -p xlop-explorer --env-file .env.explorer "$@"; }
+          trap 'expedition logs --no-color --tail 40; expedition down --volumes --remove-orphans' EXIT
+          expedition up --build --detach --wait
+          psql() { expedition exec -T db psql -v ON_ERROR_STOP=1 -At -U xlop -d xlop_world -c "$1"; }
+          stats() { docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' $(expedition ps -q); }
+          psql "SELECT pg_database_size(current_database()),pg_total_relation_size('xlop_explorer')" > e2e/artifacts/explorer-db-before.txt
+          stats > e2e/artifacts/explorer-resources-idle.txt
+          (sleep 3; stats > e2e/artifacts/explorer-resources-active.txt) &
+          python -m unittest discover -s e2e -p explorer_acceptance.py -v | tee e2e/artifacts/explorer-timing.jsonl
+          psql "SELECT pg_database_size(current_database()),pg_total_relation_size('xlop_explorer'),(SELECT count(*) FROM xlop_explorer WHERE stage=3)" > e2e/artifacts/explorer-db-after.txt
+          test "$(psql "SELECT count(*) FROM xlop_explorer WHERE stage=3")" = 2
       - name: Verify opted-in AI needs, owner view and restart in an independent world
         env:
           XLOP_E2E_URL: http://127.0.0.1:4185

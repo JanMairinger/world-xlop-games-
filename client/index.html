@@ -41,6 +41,14 @@
           </header>
           <div class="game-stage">
           <div class="game-canvas" id="game-canvas" data-testid="game-canvas" aria-label="Mapa Gemma Village" tabindex="0">
+            <section class="quest-panel" id="quest-panel" data-testid="quest-panel" aria-label="Průzkumník Echa" hidden>
+              <header><strong>▣ Průzkumník Echa</strong>
+                <button type="button" class="secondary" data-testid="quest-close" aria-label="Skrýt výpravu">×</button></header>
+              <p data-testid="quest-task" aria-live="polite"></p>
+              <p data-testid="quest-direction"></p>
+              <button type="button" class="secondary" data-testid="quest-interact"></button>
+              <small data-testid="quest-scope"></small>
+            </section>
             <div class="landing" id="landing">
               <svg viewBox="0 0 112 72" aria-hidden="true" class="portal">
                 <path fill="#24223f" d="M30 10h52v10h12v10h10v32H8V30h10V20h12z"/>
@@ -91,11 +99,13 @@
           </div>
           <div id="mode-world-tools">
             <div class="mode-local-nav" hidden>
+              <button type="button" class="secondary" data-mode-proxy="open-explorer" data-testid="mode-quest" hidden>Úkoly</button>
               <button type="button" class="secondary" data-mode-proxy="open-profile">Profil</button>
               <button type="button" class="secondary" data-mode-proxy="open-ai-dialogue">Rozhovory AI</button>
               <button type="button" class="secondary" data-mode-proxy="open-worldbook">Kniha světa</button>
             </div>
           <div class="game-toolbar">
+            <button type="button" class="secondary" data-testid="open-explorer" aria-expanded="false" aria-controls="quest-panel" hidden>▣ Úkoly · první výprava</button>
             <label class="retro-quality" hidden>3D grafika
               <select id="retro-quality" data-testid="retro-quality">
                 <option value="low">Nízká · 30 FPS</option>
