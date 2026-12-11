@@ -450,3 +450,16 @@ html[data-game-mode] { overflow: hidden; overscroll-behavior: none; background: 
 .planet-note { padding: .5rem .65rem; border-inline-start: 2px solid #9af7df; margin-block: .55rem; }
 .planet-note h3, .planet-note p { margin: 0; overflow-wrap: anywhere; }
 .planet-note p { color: #b6c4d2; font-size: .82rem; }
+
+/* Explorer is a small nonmodal HUD; no new animation or render loop. */
+.quest-panel {
+  position: absolute; z-index: 4; left: .65rem; top: 3.8rem; width: min(250px, calc(100% - 1.3rem));
+  padding: .45rem .65rem; background: #1b2034f5; color: #ffedc5; border: 1px solid #e8ba6e;
+  border-radius: .55rem; box-sizing: border-box; font-size: .83rem;
+}
+.quest-panel header { display: flex; justify-content: space-between; gap: .45rem; align-items: center; }
+.quest-panel p { margin: .25rem 0; }
+.quest-panel small { display: block; opacity: .88; margin-top: .3rem; }
+.quest-panel button { min-height: 44px; padding: .27rem .5rem; }
+.quest-panel header button { min-width: 44px; }
+[data-game-mode] .quest-panel { top: calc(var(--mode-upper) + var(--mode-bar)); max-height: 54%; overflow: auto; }

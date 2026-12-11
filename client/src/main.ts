@@ -1,5 +1,6 @@
 import { gateText, nearbyGate } from './gates';
 import './style.css';
+import { mountExplorer } from './explorer';
 import { mountCivilization } from './civilization';
 import { mountImagination } from './imagination';
 import { makeBoard, type Board } from './game';
@@ -111,7 +112,12 @@ const civilizationPanel = node<HTMLElement>('[data-testid=civilization-panel]');
 const pickups = node('[data-testid=civilization-objects]');
 const buildings = node('[data-testid=civilization-building-list]');
 
+const explorer = mountExplorer(send, p => board?.setQuest(p),
+  () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
+
 function nearbyAction() {
+  const objective = explorer.nearby();
+  if (objective) return objective;
   const readyItems = pickups.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
   const readyBuildings = buildings.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
   const pickup = readyItems[0], building = readyBuildings[0];
@@ -150,6 +156,7 @@ function setStatus(next: Status) {
     joining: 'Připojuji…', reconnecting: 'Obnovuji spojení…',
   }[next];
   const online = next === 'online';
+  explorer.status(online);
   const sessionShown = online || (next === 'reconnecting' && (!!guest?.token || !!account));
   joinForm.hidden = sessionShown;
   presence.hidden = !sessionShown;
@@ -390,6 +397,7 @@ function showPlayers(players: Player[]) {
     }
   }
   for (const entry of oldRows.values()) entry.remove();
+  explorer.position(actual.find(p => p.id === self));
   board?.setPlayers(actual, self);
   retro.setPlayers(actual, self);
   if (me && walk.observe(me)) settledStep();
@@ -435,6 +443,7 @@ function cancelReconnect() {
 }
 
 function leaveSession(preserveName = true) {
+  explorer.reset();
   imagination.close(); civilization.reset();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
@@ -488,9 +497,9 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
-  let joinTier = 4;
+  let joinTier = 5;
   const sendJoin = () => {
-    const capabilities = joinTier === 4 ? { genesis: true, evolution: true, infinite: true, civilization: true } : joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
+    const capabilities = joinTier === 5 ? { genesis: true, evolution: true, infinite: true, civilization: true, explorer: true } : joinTier === 4 ? { genesis: true, evolution: true, infinite: true, civilization: true } : joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
     if (account) send({ type: 'join', ...capabilities });
     else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
   };
@@ -543,6 +552,7 @@ function connect() {
         gameCanvas.setAttribute('aria-label', map.genesis ? 'Mapa světa: Gemma Village a okolí' : 'Mapa Gemma Village');
         board = makeBoard(gameCanvas, map, lore);
       }
+      explorer.connect(packet.questStage, !account, map.sign);
       showPlayers(packet.players);
       refreshAtlas();
       if (map.evolution && following) send({ type: 'follow_region', actor_id: following });
@@ -550,6 +560,8 @@ function connect() {
       notice();
       setStatus('online');
       gameCanvas.focus({ preventScroll: true });
+    } else if (packet.type === 'quest') {
+      if (state === 'online') explorer.progress(packet.stage);
     } else if (packet.type === 'region') {
       if (state === 'online' && map && regionFits(packet.region, map)) rememberRegion(packet.region);
     } else if (packet.type === 'civilization_building') {
@@ -604,6 +616,8 @@ function connect() {
         } else settledStep();
       }
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
+      if (packet.code === 'quest_far') { notice('Přistup k označenému místu.'); return; }
+      if (packet.code === 'quest_rate') { notice('S další akcí výpravy chvíli počkej.'); return; }
       if (packet.code.startsWith('building_') || packet.code === 'invalid_building') {
         civilization.buildingError(packet.message?.slice(0,160) || 'Stavbu se nepodařilo prohlédnout.');
         return;

@@ -41,10 +41,12 @@ export type Civilization = {
 export type BuildingInspection = {
   type: 'civilization_building'; region: string; building_id: string; label: string; text: string;
 };
+export type QuestStage = 0 | 1 | 2 | 3;
 export type Response =
+  | { type: 'quest'; stage: QuestStage }
   | Civilization
   | BuildingInspection
-  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; players: Player[] }
+  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
   | { type: 'overview'; regions: OverviewRegion[] }
@@ -150,11 +152,13 @@ export function parsePacket(value: unknown): Response | null {
       case 'players': return Array.isArray(packet.players) ? packet : null;
       case 'chat':
         return typeof packet.text === 'string' && typeof packet.nickname === 'string' ? packet : null;
+      case 'quest': return boundedInt(packet.stage, 0, 3) ? packet : null;
       case 'error': return typeof packet.code === 'string' ? packet : null;
       case 'welcome': {
         const { world } = packet;
         return Array.isArray(packet.players) && typeof packet.selfId === 'string' &&
-          (packet.resumeToken === undefined || typeof packet.resumeToken === 'string') && world &&
+          (packet.resumeToken === undefined || typeof packet.resumeToken === 'string') &&
+          (packet.questStage === undefined || boundedInt(packet.questStage, 0, 3)) && world &&
           boundedInt(world.width, 1, 100) &&
           boundedInt(world.height, 1, 100) && boundedInt(world.tileSize, 1, 40) && tilesValid(world) &&
           (world.genesis === undefined || (!!world.genesis &&

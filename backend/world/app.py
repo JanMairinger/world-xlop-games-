@@ -24,6 +24,7 @@ from psycopg import Error as DatabaseError
 from .map_data import DEFAULT_WORLD_PATH, WorldMap, core_coordinate, load_world
 from .storage import Player, PostgresStore, Store
 from .events import event_envelope
+from .explorer import DONE as QUEST_DONE, Explorer
 
 MAX_PEERS = 32
 MAX_FRAME_BYTES = 4096
@@ -90,6 +91,8 @@ class Peer:
     civilization_inventory: list = field(default_factory=list)
     civilization_at: deque[float] = field(default_factory=deque)
     building_at: deque[float] = field(default_factory=deque)
+    quest_stage: int | None = None
+    quest_at: deque[float] = field(default_factory=deque)
     followed: str | None = None
     evolution_chunks: dict = field(default_factory=dict)
     regions: dict = field(default_factory=dict)
@@ -117,8 +120,9 @@ def within_window(history: deque[float], now: float, limit: int, window: float) 
 
 
 class Hub:
-    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None, civilization=None) -> None:
+    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None, civilization=None, explorer=None) -> None:
         self.civilization = civilization
+        self.explorer = explorer
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
@@ -267,6 +271,8 @@ class Hub:
         async with self.lock:
             player = peer.player
             if player is not None and self.connected.get(player.id) is peer:
+                if self.explorer and peer.quest_stage is not None:
+                    self.explorer.remember(player, peer.quest_stage)
                 del self.connected[player.id]
                 self.broadcast_players()
 
@@ -430,6 +436,8 @@ class Hub:
                 await self.move(peer, data)
             elif kind == "chat":
                 self.chat(peer, data)
+            elif kind == "quest_step" and peer.quest_stage is not None:
+                await self.quest_step(peer, data)
             elif kind == "civilization_inspect" and peer.civilization:
                 await self.inspect_building(peer, data)
             elif kind in {"civilization_pickup", "civilization_drop"} and peer.civilization:
@@ -447,6 +455,20 @@ class Hub:
                 self.frontier.sync(peer)
             else:
                 peer.error("unknown_message", "Unsupported message type.")
+
+    async def quest_step(self, peer, data):
+        if not within_window(peer.quest_at, self.clock(), 5, 10.0):
+            peer.error("quest_rate", "Zkus to za chvíli.")
+            return
+        if set(data) != {"type"}:
+            peer.error("quest_invalid", "Neplatná akce výpravy.")
+            return
+        stage = peer.quest_stage
+        if stage != QUEST_DONE and not self.explorer.near(peer.player, stage):
+            peer.error("quest_far", "Přistup k označenému místu.")
+            return
+        peer.quest_stage = await self.explorer.advance(peer.player, stage)
+        peer.send({"type": "quest", "stage": peer.quest_stage})
 
     async def sync_civilization(self, peer, *, admit=False, broadcast=False, request_id=None):
         if not peer.civilization:
@@ -506,6 +528,9 @@ class Hub:
         peer.evolution = False
         peer.infinite = False
         peer.civilization = False
+        wants_quest = data.get("explorer") is True
+        if wants_quest:
+            data = {key: value for key, value in data.items() if key != "explorer"}
         wants_civilization = data.get("civilization") is True
         if wants_civilization:
             data = {key: value for key, value in data.items() if key != "civilization"}
@@ -582,11 +607,14 @@ class Hub:
             await self.frontier.initial_overview()
         if peer.infinite:
             await self.infinite.initial_overview()
+        if wants_quest and self.explorer:
+            peer.quest_stage = await self.explorer.load(player)
         peer.player = player
         self.connected[player.id] = peer
         peer.send({
             "type": "welcome", "selfId": player.id,
             **({"resumeToken": token} if token is not None else {}),
+            **({"questStage": peer.quest_stage} if peer.quest_stage is not None else {}),
             "protocolVersion": 1, "worldId": self.world_id,
             "world": {
                 **self.world.payload(peer.genesis, peer.evolution, peer.infinite),
@@ -767,7 +795,7 @@ def create_app(
         world = load_world(map_path or Path(os.getenv("WORLD_PATH", DEFAULT_WORLD_PATH)))
         if configured_store is None:
             raise RuntimeError("DATABASE_URL is required")
-        genesis_state = evolution_state = infinite_state = civilization = None
+        genesis_state = evolution_state = infinite_state = civilization = explorer = None
         try:
             await configured_store.initialize(world)
             if identity is not None:
@@ -827,9 +855,12 @@ def create_app(
                     life.world = world
 
                 companion.world_name = world.data["name"]
+            if Explorer.available(world) and tuple(world.data['tiles']) == load_world(DEFAULT_WORLD_PATH).tiles:
+                explorer = Explorer(world, identity, configured_store)
+                await explorer.initialize()
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
-        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state, civilization)
+        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state, civilization, explorer)
         try:
             yield
         finally:
