@@ -855,7 +855,7 @@ def create_app(
                     life.world = world
 
                 companion.world_name = world.data["name"]
-            if Explorer.available(world) and world.tiles == load_world(DEFAULT_WORLD_PATH).tiles:
+            if Explorer.available(world) and tuple(world.data['tiles']) == load_world(DEFAULT_WORLD_PATH).tiles:
                 explorer = Explorer(world, identity, configured_store)
                 await explorer.initialize()
         except DatabaseError:

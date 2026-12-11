@@ -98,6 +98,7 @@ jobs:
           (sleep 3; stats > e2e/artifacts/explorer-resources-active.txt) &
           python -m unittest discover -s e2e -p explorer_acceptance.py -v | tee e2e/artifacts/explorer-timing.jsonl
           psql "SELECT pg_database_size(current_database()),pg_total_relation_size('xlop_explorer'),(SELECT count(*) FROM xlop_explorer WHERE stage=3)" > e2e/artifacts/explorer-db-after.txt
+          cat e2e/artifacts/explorer-db-{before,after}.txt e2e/artifacts/explorer-resources-{idle,active}.txt
           test "$(psql "SELECT count(*) FROM xlop_explorer WHERE stage=3")" = 2
       - name: Verify opted-in AI needs, owner view and restart in an independent world
         env:
