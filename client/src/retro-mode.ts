@@ -1,5 +1,5 @@
 import type { Direction } from './game-mode';
-import type { Civilization, Player, Point, Region, World } from './protocol';
+import type { Civilization, DreamState, Player, Point, Region, World } from './protocol';
 import { clampPitch, relativeDirection, settings, wrapHeading, type Quality } from './retro-model';
 import type { RetroRenderer } from './retro-renderer';
 import { adjacent, cardinalStart, WALK_TRAVEL, walkTravel } from './walk';
@@ -25,7 +25,7 @@ export function mountRetro(options: {
   const loading = document.querySelector<HTMLElement>('#retro-loading')!;
   const observer = new ResizeObserver(() => queue());
   let world: World | undefined, players: readonly Player[] = [], self = '', avatar: Player | undefined;
-  let civilization: Civilization | undefined, quest: Point | undefined;
+  let civilization: Civilization | undefined, quest: Point | undefined, dream: DreamState | undefined;
   let following = false, online = false;
   let renderer: RetroRenderer | undefined, pending = false, generation = 0;
   let pointer: number | undefined, lastX = 0, lastY = 0, lockRequested = false;
@@ -186,6 +186,7 @@ export function mountRetro(options: {
       renderer = view;
       for (const region of options.regions()) view.setRegion(region);
       view.setOverlays(civilization, quest);
+      view.setDream(dream);
       heading = pitch = 0; frameTime = travelStart = -Infinity;
       position = target = { x: avatar.x, y: avatar.y };
       root.dataset.retroView = 'true';
@@ -258,6 +259,7 @@ export function mountRetro(options: {
     removeRegion(id: string) { renderer?.removeRegion(id); queue(); },
     clearRegions() { renderer?.clearRegions(); queue(); },
     setCivilization(next?: Civilization) { civilization = next; renderer?.setOverlays(civilization,quest); queue(); },
+    setDream(next?: DreamState) { dream = next; renderer?.setDream(next); queue(); },
     setQuest(next?: Point) { quest = next; renderer?.setOverlays(civilization,quest); queue(); },
     setPlayers(next: readonly Player[], id: string) {
       players = next; self = id;

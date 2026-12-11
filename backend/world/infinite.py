@@ -59,6 +59,7 @@ class Infinite(Evolution):
         self._baselines_coarse = {}
         self._capacity = cache_size
         self._lock = RLock()
+        self.dream = None
 
     @property
     def version(self) -> int:
@@ -184,7 +185,16 @@ class Infinite(Evolution):
         # byte-identical if an operator later expands the operating radius.
         return cls._allowed(x // REGION_SIZE, y // REGION_SIZE, MAX_RADIUS)
 
+    def install_dream(self, land):
+        with self._lock:
+            self.dream = land
+            for key in tuple(self._cache):
+                if land.inside(*key):
+                    self._cache.pop(key, None)
+
     def _generate(self, x: int, y: int, region: Region, dna: dict) -> InfiniteChunk:
+        if self.dream and self.dream.inside(x,y):
+            return self.dream.chunk(self,x,y,region)
         n = CHUNK_SIZE
         cells = [[self._terrain(x + col, y + row, region, dna) for col in range(n)] for row in range(n)]
         center = n // 2, n // 2

@@ -100,6 +100,11 @@ class Civilization:
         return region.id, dna["biome"], row[0]
 
     async def _ensure(self, conn, actor, region):
+        # Four unused cells can be admitted as a Dream, but ordinary
+        # settlements never overwrite/occupy its authored sites.
+        dream = getattr(self.engine,"dream",None)
+        if dream and dream.inside(region.x,region.y):
+            return
         found = await conn.execute("""
             SELECT 1 FROM xlop_infinite_region WHERE world_id=%s AND region_id=%s
                 AND discovered_at IS NOT NULL FOR UPDATE

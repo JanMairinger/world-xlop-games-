@@ -1,0 +1,142 @@
+"""One real canonical Dream, separated from synthetic authoring and profiles."""
+import asyncio
+from copy import deepcopy
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+
+from test_dream_blueprint import BLUEPRINT
+from test_genesis_state import prepare, human
+from test_identity import database
+from world.dream_land import DOOR, EXIT, SLOTS, candidates, compile_land, footprint, reachable
+from world.dream_state import DreamProgress, DreamState, raster_digest
+from world.genesis_state import GenesisState
+from world.infinite import Infinite
+from world.infinite_state import InfiniteState
+from world.storage import Player
+
+SEED = "a"*64
+
+
+def test_compiler_closed_open_return_and_author_driven_variation():
+    land = compile_land(BLUEPRINT,-64,-64,SEED)
+    assert land == compile_land(BLUEPRINT,-64,-64,SEED)
+    assert len(land.tiles)==64 and all(len(r)==64 for r in land.tiles)
+    assert set(SLOTS.values()) <= reachable(land.tiles,EXIT,DOOR)
+    assert land.finale not in reachable(land.tiles,EXIT,DOOR)
+    assert EXIT in reachable(land.tiles,land.finale)
+    variant = deepcopy(BLUEPRINT)
+    variant["sites"][0]["kind"] = "courtyard"
+    variant["order"].reverse()
+    other = compile_land(variant,-64,-64,SEED)
+    assert other.tiles != land.tiles and other.plan["order"] != land.plan["order"]
+    assert other.finale not in reachable(other.tiles,EXIT,DOOR)
+    assert not footprint(Infinite("chart"),0,0)
+    assert not footprint(Infinite("chart"),-32,0)  # includes a canonical gate/core
+    assert not footprint(Infinite("chart"),-128,-128)  # outside operational radius
+    assert all(footprint(Infinite("chart"),*p) for p in candidates(Infinite("chart"),SEED))
+
+
+def test_dream_atomic_quota_no_overlap_restart_and_private_progress(database):
+    store,_ = database
+    async def verify():
+        identity = await prepare(store)
+        await GenesisState(store,identity).initialize("fixture")
+        engine = Infinite("dream-fixture")
+        infinite = InfiniteState(store,identity,engine,region_cap=5)
+        await infinite.initialize()
+        first_candidate = candidates(engine,SEED)[0]
+        reserved_already = footprint(engine,*first_candidate)[0]
+        await infinite.ensure(reserved_already)
+        preceding = engine.chunk_at(reserved_already.x,reserved_already.y).public()
+        dream = DreamState(infinite)
+        await dream.initialize()
+        assert dream.land is None
+        # Invalid provider data doesn't reserve or publish any cell.
+        with pytest.raises(ValueError):
+            await dream.publish({**BLUEPRINT,"order":["west"]*3},SEED,"ollama")
+        async with await store.connect() as conn:
+            assert await (await conn.execute("SELECT count(*) FROM xlop_infinite_region")).fetchone() == (1,)
+        # Inject a disposable test-only write failure: no half publication.
+        async with await store.connect() as conn:
+            await conn.execute("""
+                ALTER TABLE xlop_infinite_region ADD CONSTRAINT simulated_failure
+                CHECK (name IS NULL)
+            """)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            await dream.publish(BLUEPRINT,SEED,"ollama")
+        async with await store.connect() as conn:
+            assert await (await conn.execute("SELECT count(*) FROM xlop_dream")).fetchone() == (0,)
+            assert await (await conn.execute("SELECT count(*) FROM xlop_infinite_region")).fetchone() == (1,)
+            await conn.execute("ALTER TABLE xlop_infinite_region DROP CONSTRAINT simulated_failure")
+            one,two = await human(conn,identity.world_id),await human(conn,identity.world_id)
+        result = await asyncio.gather(dream.publish(BLUEPRINT,SEED,"ollama"),
+                                      dream.publish(BLUEPRINT,SEED,"ollama"))
+        assert sorted(result)==[False,True]
+        land = dream.land
+        assert (land.x,land.y)!=first_candidate
+        assert engine.chunk_at(reserved_already.x,reserved_already.y).public()==preceding
+        assert await infinite.at_capacity()
+        a,b = [Player(who,"Fixture",*land.exit,"human") for who in (one,two)]
+        assert await dream.save(a,DreamProgress(1))==DreamProgress(1)
+        assert await dream.progress(b)==DreamProgress()
+        assert await dream.save(a,DreamProgress(7,True,True))==DreamProgress(7,True,True)
+        view = dream.packet(SimpleNamespace(player=b,dream_progress=await dream.progress(b)))
+        assert view["resolved"] and not view["open"] and view["clues"]==[]
+        assert "order" not in repr(view) and "ending" not in view
+        assert await infinite.move_position(a.id,a.kind,*land.exit)
+        again = InfiniteState(store,identity,Infinite("dream-fixture"),region_cap=5)
+        await again.initialize()
+        loaded = DreamState(again)
+        await loaded.initialize()
+        assert loaded.resolved and raster_digest(loaded.land)==raster_digest(land)
+        assert await loaded.progress(a)==DreamProgress(7,True,True)
+        assert await loaded.progress(b)==DreamProgress()
+        assert await again.get_position(a.id,a.kind)==land.exit
+        assert engine.chunk_at(*land.exit).public()==again.engine.chunk_at(*land.exit).public()
+
+    asyncio.run(verify())
+
+
+def test_background_generation_dedupe_does_not_hold_game_lock(database,monkeypatch):
+    store,_ = database
+    async def verify():
+        identity = await prepare(store)
+        await GenesisState(store,identity).initialize("fixture")
+        engine = Infinite("dream-fixture")
+        infinite = InfiniteState(store,identity,engine)
+        await infinite.initialize()
+        first,second = DreamState(infinite),DreamState(infinite)
+        await first.initialize()
+        await second.initialize()
+        first.author_url = second.author_url = "http://127.0.0.1:19050"
+        started,release = asyncio.Event(),asyncio.Event()
+        calls = 0
+
+        async def pretend(*_args):
+            nonlocal calls
+            calls += 1
+            started.set()
+            await release.wait()
+            return BLUEPRINT,{"calls":1,"model":"fixture","wall_seconds":0}
+
+        monkeypatch.setattr("world.dream_state.author_with_metrics",pretend)
+        hub = SimpleNamespace(lock=asyncio.Lock(),companions={},connected={})
+        job = asyncio.create_task(first.prepare_once(hub))
+        await asyncio.wait_for(started.wait(),3)
+        await asyncio.wait_for(second.prepare_once(hub),3)
+        # Ordinary terrain creation can acquire both the world lock and its
+        # own transaction while the local author is blocked on inference.
+        async with asyncio.timeout(3):
+            async with hub.lock:
+                west = engine.region_at(-1,11)
+                assert await infinite.ensure(west) is not None
+        assert calls==1 and first.land is None and not job.done()
+        release.set()
+        await asyncio.wait_for(job,3)
+        assert first.land and engine.chunk_at(-1,11)
+        assert engine.committed_count==5
+
+    monkeypatch.delenv("WORLD_DNA_OLLAMA_URL",raising=False)
+    asyncio.run(verify())

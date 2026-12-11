@@ -469,3 +469,31 @@ html[data-game-mode] { overflow: hidden; overscroll-behavior: none; background: 
   margin: 0; padding: .35rem .65rem; max-width: 90%; text-align: center;
   background: #191c2e; border: 1px solid #776485; font-size: .79rem; pointer-events: none;
 }
+
+/* Dream journal: short, scrollable and usable without covering the world permanently. */
+.dream-open { color: #e6c6ff; }
+.dream-dialog {
+  width: min(36rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem);
+  margin: auto; overflow: auto; padding: 1rem; color: var(--ink);
+  background: #1d2037; border: 1px solid #8b70b4; border-radius: .65rem;
+}
+.dream-dialog::backdrop { background: #0c0d19bb; }
+.dream-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.dream-heading h2 { font-size: clamp(1.2rem,4vw,1.7rem); margin: .25rem 0 .45rem; }
+.dream-heading button { min-width: 2.75rem; }
+.dream-dialog details { background: #25243f; border-left: 2px solid #9375bc; padding: .5rem .7rem; }
+.dream-dialog summary { cursor: pointer; color: #ecd7ff; font-weight: 700; }
+.dream-dialog details p { margin: .55rem 0 .2rem; }
+.dream-progress { color: #ffd88f; margin: .2rem 0 .65rem; }
+.dream-body { font-size: .9rem; }
+.dream-sites, .dream-clues { padding-left: 1.25rem; }
+.dream-sites:empty, .dream-clues:empty { display: none; }
+.dream-clues li { margin-bottom: .35rem; }
+.dream-message { padding: .55rem .65rem; color: #ffddaa; background: #2b263d; }
+.dream-dialog fieldset { border: 1px solid #62547e; margin: .6rem 0; padding: .55rem; }
+.dream-dialog fieldset legend { color: #ecd7ff; padding: 0 .2rem; }
+.dream-buttons, .dream-hints { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.dream-hints { padding: .4rem .1rem; }
+.dream-hints small { flex: 1 1 100%; color: #ddcafa; }
+.dream-hints button { font-size: .8rem; }
+.chat-entry[data-private=dream] { border-left: 2px solid #9375bc; padding-left: .55rem; }

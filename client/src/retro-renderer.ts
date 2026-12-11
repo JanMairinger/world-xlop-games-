@@ -1,6 +1,7 @@
 import { paintGateway, paintSprite, type SpriteKind } from './art';
+import { dreamMarkers, dreamWall, paintDreamIcon, type DreamMarker } from './dream-art';
 import { worldGates } from './gates';
-import type { BuildingKind, Civilization, ObjectKind, Player, Point, Region, World } from './protocol';
+import type { BuildingKind, Civilization, DreamActorKind, DreamState, ObjectKind, Player, Point, Region, World } from './protocol';
 import { bufferSize, clipDepth, pitchBasis, settings, type Quality } from './retro-model';
 
 import { CHUNK, chunkOf, MAX_GPU_CHUNKS, nearbyChunks, RetroTerrain, UPLOADS_PER_FRAME, type ChunkPoint } from './retro-terrain';
@@ -12,7 +13,8 @@ const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree
   'spring','bloom','pebble','seed','quest'] as const;
 // 8 atlas columns × 4 rows, including spare cells. WebGL 1 power-of-two.
 const atlasWidth = 256;
-type Texture = typeof textureNames[number];
+type Texture = typeof textureNames[number] | DreamActorKind;
+const smallIcons = ['quest', 'ghost', 'fairy', 'animal'] as const;
 type P = readonly [number, number, number];
 type Writer = { data: number[] | Float32Array; offset: number };
 
@@ -117,8 +119,14 @@ function atlasCanvas() {
       paintGateway(g, 32, name === 'return');
     } else if (name === 'fog') {
       pixel('#2b2b40',0,0,32,32);
-    } else if (name === 'quest' || name === 'spring' || name === 'bloom' || name === 'pebble' || name === 'seed') {
-      const color = {quest:'#ffda86',spring:'#85ced6',bloom:'#b0edff',pebble:'#a0afd4',seed:'#ffc45d'}[name];
+    } else if (name === 'quest') {
+      smallIcons.forEach((icon, j) => {
+        g.save(); g.translate((j%2)*16,Math.floor(j/2)*16);
+        paintDreamIcon(g, icon === 'quest' ? 'spark' : icon);
+        g.restore();
+      });
+    } else if (name === 'spring' || name === 'bloom' || name === 'pebble' || name === 'seed') {
+      const color = {spring:'#85ced6',bloom:'#b0edff',pebble:'#a0afd4',seed:'#ffc45d'}[name];
       pixel('#272137',11,4,10,24); pixel('#272137',6,10,20,12);
       pixel(color,13,6,6,20); pixel(color,8,12,16,8);
       pixel('#fff5d5',12,12,4,4);
@@ -132,11 +140,18 @@ function atlasCanvas() {
   return sheet;
 }
 
-const uv = new Map(textureNames.map((name, i) => {
+const uv = new Map<Texture, readonly [number, number, number, number]>(textureNames.map((name, i) => {
   const x = i % 8 * cell, y = Math.floor(i / 8) * cell, edge = .5;
   return [name, [(x + edge) / atlasWidth, (y + edge) / atlasSize,
     (x + cell - edge) / atlasWidth, (y + cell - edge) / atlasSize] as const];
 }));
+
+const iconCell = textureNames.indexOf('quest');
+smallIcons.forEach((icon, i) => {
+  const x = iconCell % 8 * cell + (i % 2)*16;
+  const y = Math.floor(iconCell / 8) * cell + Math.floor(i / 2)*16;
+  uv.set(icon,[(x+.5)/atlasWidth,(y+.5)/atlasSize,(x+15.5)/atlasWidth,(y+15.5)/atlasSize]);
+});
 
 function point(w: Writer, p: P, u: number, v: number, light: number) {
   const i = w.offset, a = w.data;
@@ -210,11 +225,12 @@ function hut(w: Writer, x: number, z: number, width: number, depth: number, h: n
 }
 
 function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gates: ReturnType<typeof worldGates>,
-                    overlays: readonly Feature[]) {
+                    overlays: readonly Feature[], dream: DreamState | undefined, markers: readonly DreamMarker[]) {
   const w: Writer = { data: [], offset: 0 };
   const x0 = chunk.x*CHUNK, z0 = chunk.y*CHUNK;
   const localGates = gates.filter(g => chunkOf(g.x,g.y) === chunk.key);
   let tiles = 0, visibleGates = 0, buildings = 0, items = 0;
+  let dreamWallCount = 0, dreamMarkerCount = 0;
   let biome: string | undefined;
   for (let z=z0; z<z0+CHUNK; z++) {
     for (let x=x0; x<x0+CHUNK; x++) {
@@ -229,7 +245,13 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
       const hash = (x*53 + z*31 + x*z*17) >>> 0;
       quad(w,[x,floor,z+1],[x+1,floor,z+1],[x+1,floor,z],[x,floor,z],ground,.86+(hash%4)*.04);
       if (tile === '#' && !gate) {
-        if (village && rooms.has(x+':'+z)) hut(w,x+.5,z+.5,1,1,1.30);
+        const castle = dreamWall(dream,x,z);
+        if (castle) {
+          dreamWallCount++;
+          const h = castle === 2 ? 2.25 : 1.65;
+          box(w,x+.5,z+.5,1,1,h,'stone');
+          for (const [dx,dz] of [[.25,.25],[.75,.75]]) box(w,x+dx,z+dz,.26,.26,h+.25,'stone', 'stone',h);
+        } else if (village && rooms.has(x+':'+z)) hut(w,x+.5,z+.5,1,1,1.30);
         else if (village) box(w,x+.5,z+.5,1,1,1.04,'stone');
         else box(w,x+.5,z+.5,1,1,.76+hash%5*.105,
                  sample.biome === 'desert' ? 'sand' : sample.biome === 'mystic' ? 'mystic' : 'gravel',
@@ -290,7 +312,37 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
       }
     }
   }
-  return { geometry:new Float32Array(w.data), tiles, visibleGates, buildings, items, biome };
+  for (const marker of markers) {
+    if (!terrain.sample(marker.x,marker.y,chunk.key)) continue;
+    dreamMarkerCount++;
+    const x = marker.x+.5, z = marker.y+.5;
+    switch (marker.kind) {
+      case 'ghost': crossed(w,x+.16,z,.82,1.05,'ghost',.2); break;
+      case 'fairy': crossed(w,x+.22,z,.62,.7,'fairy',.5); break;
+      case 'animal': crossed(w,x+.27,z,.72,.69,'animal',.02); break;
+      case 'dream_closed':
+      case 'dream_open':
+        // The server alone determines whether the player may cross the tile.
+        for (const offset of [-.47,.47]) box(w,x+offset,z,.12,.34,1.8,'stone');
+        box(w,x,z,1.05,.34,1.96,'stone','stone',1.8);
+        if (marker.kind === 'dream_closed') {
+          for (const offset of [-.36,-.18,0,.18,.36]) box(w,x+offset,z,.08,.08,1.8,'mystic');
+          for (const y of [.48,1.25]) box(w,x,z,.94,.13,y+.09,'timber','timber',y);
+        }
+        crossed(w,x,z,.46,.39,'quest',1.62); break;
+      case 'dream_enter':
+      case 'dream_exit': {
+        const c = marker.kind === 'dream_enter' ? x+.35 : x;
+        for (const offset of [-.37,.37]) box(w,c+offset,z,.13,.23,1.5,'mystic');
+        box(w,c,z,.87,.23,1.65,'stone','mystic',1.5);
+        crossed(w,c,z,.52,.52,'quest',.76); break;
+      }
+      default:
+        box(w,x+.17,z+.2,.44,.47,.45,'stone');
+        crossed(w,x+.17,z+.2,.51,.51, marker.kind === 'dream_memorial' ? 'quest' : 'spring',.46); break;
+    }
+  }
+  return { geometry:new Float32Array(w.data), tiles, visibleGates, buildings, items, biome, dreamWallCount, dreamMarkerCount };
 }
 
 export type RetroRenderer = ReturnType<typeof makeRetroRenderer>;
@@ -309,6 +361,8 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
   type Mesh = Omit<ReturnType<typeof buildChunk>,'geometry'> & { buffer: WebGLBuffer; count: number };
   const meshes = new Map<string, Mesh>();
   let overlays = new Map<string, Feature[]>();
+  let dream: DreamState | undefined, dreamArea = '';
+  let markers = new Map<string, DreamMarker[]>();
   let uploads = 0, meshBytes = 0, evictions = 0;
   function invalidate(keys: Iterable<string>) {
     for (const key of keys) {
@@ -408,6 +462,24 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         }
         overlays = updated;
       },
+      setDream(next?: DreamState) {
+        const area = next?.inside ? next.area.x+':'+next.area.y : '';
+        if (area !== dreamArea) {
+          // A modest one-time cache refresh when the player crosses the portal.
+          dreamArea = area; invalidate(meshes.keys());
+        }
+        dream = next;
+        const updated = new Map<string, DreamMarker[]>();
+        for (const marker of dreamMarkers(next)) {
+          const key = chunkOf(marker.x,marker.y);
+          const list = updated.get(key) ?? [];
+          list.push(marker); updated.set(key,list);
+        }
+        for (const key of new Set([...markers.keys(),...updated.keys()])) {
+          if (JSON.stringify(markers.get(key)) !== JSON.stringify(updated.get(key))) invalidate([key]);
+        }
+        markers = updated;
+      },
       render(position: Point, heading: number, pitch: number, players: readonly Player[], self: string, quality: Quality) {
         if (disposed) return;
         const w = parent.clientWidth, h = parent.clientHeight;
@@ -453,7 +525,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         gl!.uniform1f(actorBatch,0);
         const chunks = nearbyChunks(terrain,position,heading,pitch,cap.distance,w/h);
         const wanted = new Set(chunks.map(chunk => chunk.key));
-        let draws = 0, vertices = 0, tiles = 0, visibleGates = 0, buildings = 0, items = 0;
+        let draws = 0, vertices = 0, tiles = 0, visibleGates = 0, buildings = 0, items = 0, dreamWalls = 0, dreamProps = 0;
         let built = 0, pending = false;
         const ax = Math.floor(position.x+.5), az = Math.floor(position.y+.5);
         // Chunks share the current finite Echo chart's small signed coordinates
@@ -468,7 +540,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
               if (stale === undefined) { pending = true; continue; }
               invalidate([stale]); evictions++;
             }
-            const { geometry, ...counts } = buildChunk(terrain,chunk,world,gates,overlays.get(chunk.key) ?? []);
+            const { geometry, ...counts } = buildChunk(terrain,chunk,world,gates,overlays.get(chunk.key) ?? [],dream,markers.get(chunk.key) ?? []);
             const buffer = gl!.createBuffer();
             if (!buffer) throw Error('Chunk allocation');
             mesh = {...counts, buffer, count:geometry.length/stride};
@@ -483,6 +555,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           bind(mesh.buffer); gl!.drawArrays(gl!.TRIANGLES,0,mesh.count);
           draws++; vertices += mesh.count; tiles += mesh.tiles;
           visibleGates += mesh.visibleGates; buildings += mesh.buildings; items += mesh.items;
+          dreamWalls += mesh.dreamWallCount; dreamProps += mesh.dreamMarkerCount;
         }
         if (!missing && actorVertices) {
           gl!.uniform1f(actorBatch,1);
@@ -497,6 +570,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         mark('retroGates',visibleGates); mark('retroBuildings',buildings); mark('retroItems',items);
         mark('retroTerrain',terrain.sample(ax,az)?.biome ?? (missing ? 'pending' : 'legacy'));
         mark('retroPending',Number(pending));
+        mark('retroDreamWalls',dreamWalls); mark('retroDreamProps',dreamProps);
         return { missing, pending };
       },
       destroy() { canvas.removeEventListener('webglcontextlost',onLoss); cleanup(); },

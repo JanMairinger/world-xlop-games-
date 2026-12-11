@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## Připravované: Dream Engine A1
+
+- Volitelný fantasy hrad vzniká z validovaného autorského návrhu. Tři svědci, soukromé nápovědy, skutečná brána a trvalý výsledek. [Omezení a bezpečný test](docs/DREAM-ENGINE.md).
+
 ## Připravované: Echo ve 3D
 
 - Volitelné 3D pokračuje přes brány do všech dosažitelných oblastí. Vykresluje místní biomy, osady, předměty i postavy ze stejného stavu jako 2D. [Ovládání, měření a návrat](docs/OPEN-WORLD-3D.md).

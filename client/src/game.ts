@@ -1,12 +1,13 @@
+import { dreamMarkers, dreamWall, paintDreamIcon } from './dream-art';
 import { gateArrow, nearbyGate, worldGates } from './gates';
 import Phaser from 'phaser';
 import { adjacent, cardinalStart, walkTravel } from './walk';
 import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
-import { mapBounds, type Civilization, type Player, type Point, type Region, type World } from './protocol';
+import { mapBounds, type Civilization, type DreamState, type Player, type Point, type Region, type World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; setQuest(point?: Point): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; setQuest(point?: Point): void; setDream(state?: DreamState): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
@@ -20,6 +21,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   let players: Player[] = [], selfId = '', following = '';
   let civilization: Civilization | undefined, civicSignature = '';
   let questPoint: Point | undefined;
+  let dream: DreamState | undefined, dreamSignature = '';
   class GemmaScene extends Phaser.Scene {
     private rendered = new Map<string, Actor>();
     private terrain = new Map<string, Phaser.GameObjects.Image>();
@@ -30,6 +32,8 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     private gateMarks = new Map<string, Phaser.GameObjects.Image>();
     private gateLabel?: Phaser.GameObjects.Text;
     private civic?: Phaser.GameObjects.Graphics;
+    private dreamInk?: Phaser.GameObjects.Graphics;
+    private dreamParts: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[] = [];
     private questMark?: Phaser.GameObjects.Graphics;
     private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
 
@@ -71,10 +75,12 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       });
       this.civic = this.add.graphics().setDepth(2);
       this.questMark = this.add.graphics().setDepth(5);
+      this.dreamInk = this.add.graphics().setDepth(6);
       this.drawQuest();
       this.ready = true;
       this.drawCivilization();
       for (const region of regions.values()) this.drawRegion(region);
+      this.drawDream();
       this.refreshGateMarks();
       this.onResize();
       this.refreshActors();
@@ -85,6 +91,57 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       graphics?.clear();
       if (!graphics || !questPoint) return;
       graphics.lineStyle(2, 0xffd88f, .95).strokeRect(questPoint.x * size + 2, questPoint.y * size + 2, size - 4, size - 4);
+    }
+
+    drawDream() {
+      const g = this.dreamInk;
+      if (!this.ready || !g) return;
+      g.clear();
+      for (const piece of this.dreamParts) piece.destroy();
+      this.dreamParts.length = 0;
+      if (!dream) { delete parent.dataset.dreamScene; return; }
+      parent.dataset.dreamScene = dream.inside ? 'inside' : 'portal';
+      if (dream.inside) for (const r of regions.values()) {
+        const minX = Math.max(r.x,dream.area.x+16), maxX = Math.min(r.x+r.width,dream.area.x+48);
+        const minY = Math.max(r.y,dream.area.y+10), maxY = Math.min(r.y+r.height,dream.area.y+39);
+        for (let y=minY; y<maxY; y++) for (let x=minX; x<maxX; x++) {
+          const wall = dreamWall(dream,x,y);
+          if (!wall || r.tiles[y-r.y][x-r.x] !== '#') continue;
+          const l=x*size, t=y*size;
+          g.fillStyle(wall === 2 ? 0x9181ac : 0x5d5576,1).fillRect(l,t,size,size);
+          g.lineStyle(Math.max(1,size*.08),0xb2a0cb,.9).strokeRect(l+1,t+1,size-2,size-2);
+          g.fillStyle(0x30293e,1).fillRect(l+size*.12,t+size*.54,size*.76,size*.1);
+        }
+      }
+      for (const marker of dreamMarkers(dream)) {
+        const p = centerTile(marker);
+        const known = (marker.x >= 0 && marker.x < world.width && marker.y >= 0 && marker.y < world.height) ||
+          [...regions.values()].some(r => this.terrain.has(r.id) &&
+            marker.x >= r.x && marker.y >= r.y && marker.x < r.x+r.width && marker.y < r.y+r.height);
+        if (!known) continue;
+        if (marker.kind === 'dream_closed' || marker.kind === 'dream_open') {
+          const open = marker.kind === 'dream_open';
+          g.lineStyle(size*.19,open ? 0x87ddae : 0xc892ff,1)
+            .lineBetween(p.x-size*.48,p.y,p.x+size*.48,p.y);
+          if (!open) for (const offset of [-.3,-.15,0,.15,.3]) {
+            g.lineStyle(Math.max(1,size*.05),0xffcf91,1)
+              .lineBetween(p.x+offset*size,p.y-size*.28,p.x+offset*size,p.y+size*.28);
+          }
+        } else {
+          const icon = marker.kind === 'ghost' || marker.kind === 'fairy' || marker.kind === 'animal' ? marker.kind : 'spark';
+          const key = 'dream-icon-' + icon;
+          if (!this.textures.exists(key)) {
+            const texture = this.textures.createCanvas(key,16,16);
+            if (!texture) continue;
+            paintDreamIcon(texture.getContext(),icon); texture.refresh();
+          }
+          this.dreamParts.push(this.add.image(p.x,p.y,key).setDepth(7).setDisplaySize(size*.83,size*.83));
+          this.dreamParts.push(this.add.text(p.x,p.y-size*.55,marker.label,{
+            fontFamily:'monospace',fontSize:'9px',color:'#fce5ff',backgroundColor:'#221c38',
+            padding:{x:3,y:2},
+          }).setOrigin(.5,1).setDepth(8));
+        }
+      }
     }
 
     removeRegion(id: string) {
@@ -336,8 +393,9 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       if (current) scene.removeRegion(current.id);
       regions.set(region.id, region);
       scene.drawRegion(region);
+      if (dream?.inside) scene.drawDream();
     },
-    removeRegion(id) { regions.delete(id); scene.removeRegion(id); },
+    removeRegion(id) { regions.delete(id); scene.removeRegion(id); if (dream) scene.drawDream(); },
     setCivilization(next) {
       const signature = JSON.stringify([next?.settlement, next?.objects]);
       if (signature === civicSignature) return;
@@ -346,6 +404,11 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       scene.drawCivilization();
     },
     setQuest(point) { questPoint = point; scene.drawQuest(); },
+    setDream(next) {
+      const signature = JSON.stringify([next?.area,dreamMarkers(next)]);
+      if (signature === dreamSignature) return;
+      dreamSignature = signature; dream = next; scene.drawDream();
+    },
     visible(active) {
       if (!game.isBooted) return;
       game.input.enabled = active;

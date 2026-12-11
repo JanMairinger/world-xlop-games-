@@ -41,11 +41,23 @@ export type Civilization = {
 export type BuildingInspection = {
   type: 'civilization_building'; region: string; building_id: string; label: string; text: string;
 };
+export const dreamSiteIds = ['west', 'east', 'south'] as const;
+export type DreamSiteId = typeof dreamSiteIds[number];
+export type DreamActorKind = 'ghost' | 'fairy' | 'animal';
+export type DreamSite = Point & { id: DreamSiteId; name: string; kind: 'grove' | 'cave' | 'chapel' | 'courtyard';
+  actor: { name: string; kind: DreamActorKind } };
+export type DreamClue = { id: DreamSiteId; rune: string; line: string };
+export type DreamState = { type: 'dream'; title: string; legend: [string, string, string]; portal: Point;
+  open: boolean; done: boolean; resolved?: boolean; clues: DreamClue[]; message?: string } &
+  ({ inside: false; area?: never; exit?: never; sites?: never; door?: never; finale?: never } | { inside: true; area: Point & GenesisBounds; exit: Point;
+    sites: [DreamSite, DreamSite, DreamSite]; door: Point & { name: string }; finale: Point });
 export type QuestStage = 0 | 1 | 2 | 3;
 export type Response =
   | { type: 'quest'; stage: QuestStage }
   | Civilization
   | BuildingInspection
+  | DreamState
+  | { type: 'dream_hint'; text: string; source?: 'gemma' | 'fallback' }
   | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
@@ -135,12 +147,41 @@ const civilizationValid = (p: Civilization) =>
   Array.isArray(p.inventory) && p.inventory.length <= objectKinds.length &&
   p.inventory.every(o => !!o && objectKinds.includes(o.kind) && boundedInt(o.count,1,1000));
 
+const dreamText = (t: unknown, length: number): t is string =>
+  typeof t === 'string' && t.length > 0 && t.length <= length && !/[\p{Cc}\p{Cf}]/u.test(t);
+const dreamId = (id: DreamSiteId) => dreamSiteIds.includes(id);
+const dreamValid = (p: DreamState) => {
+  if (!dreamText(p.title,96) || !Array.isArray(p.legend) || p.legend.length !== 3 ||
+      !p.legend.every(t => dreamText(t,360)) || !pointValid(p.portal) ||
+      typeof p.open !== 'boolean' || typeof p.done !== 'boolean' || (p.done && !p.open) ||
+      (p.resolved !== undefined && typeof p.resolved !== 'boolean') ||
+      !Array.isArray(p.clues) || p.clues.length > 3 ||
+      !p.clues.every(c => c && dreamId(c.id) && dreamText(c.rune,48) && dreamText(c.line,300)) ||
+      new Set(p.clues.map(c => c.id)).size !== p.clues.length ||
+      (p.message !== undefined && !dreamText(p.message,360))) return false;
+  if (p.inside === false) return p.area === undefined && p.exit === undefined &&
+    p.door === undefined && p.finale === undefined && p.sites === undefined;
+  if (p.inside !== true || !pointValid(p.area) || p.area.width !== 64 || p.area.height !== 64 ||
+      !fits(p.area, infiniteMax) || !outsideCore(p.area) ||
+      !Array.isArray(p.sites) || p.sites.length !== 3) return false;
+  const local = (pt: Point) => pointValid(pt) && fits({...pt, width: 1, height: 1},
+    {minX: p.area.x, minY: p.area.y, width: 64, height: 64});
+  return local(p.exit) && local(p.door) && dreamText(p.door.name,96) && local(p.finale) &&
+    p.sites.every(site => local(site) && dreamId(site.id) && dreamText(site.name,96) &&
+      ['grove','cave','chapel','courtyard'].includes(site.kind) &&
+      site.actor && dreamText(site.actor.name,96) && ['ghost','fairy','animal'].includes(site.actor.kind)) &&
+    new Set(p.sites.map(s => s.id)).size === 3;
+};
+
 export function parsePacket(value: unknown): Response | null {
   if (typeof value !== 'string') return null;
   try {
     const packet: Response = JSON.parse(value);
     if (!packet || typeof packet !== 'object') return null;
     switch (packet.type) {
+      case 'dream': return dreamValid(packet) ? packet : null;
+      case 'dream_hint': return dreamText(packet.text,480) &&
+        (packet.source === undefined || packet.source === 'gemma' || packet.source === 'fallback') ? packet : null;
       case 'civilization_building':
         return idValid(packet.region) && buildingIdValid(packet.building_id) &&
           typeof packet.label === 'string' && packet.label.length > 0 && packet.label.length <= 32 &&

@@ -1,0 +1,22 @@
+{"status":"ok"}{
+  "scenario": "isolated cold startup, synthetic HTTP model; no browser traffic",
+  "machine": "shared cloud Xeon Platinum 8573C",
+  "worker_prepare_s": 0.024,
+  "publishing_s": 0.04,
+  "author": {
+    "calls": 1,
+    "model": "gemma4:e2b",
+    "eval_count": 1,
+    "wall_seconds": 0.004
+  },
+  "blueprint_pg_bytes": 1312,
+  "published_regions": 4,
+  "api": {
+    "cpu_s_since_start": 0.72,
+    "rss_kib": 52544
+  },
+  "postgres_parent": {
+    "cpu_s_since_start": 0.04,
+    "rss_kib": 25540
+  }
+}
