@@ -30,6 +30,9 @@ MODEL_LIMIT = 32768
 CHAT_LIMIT = 140  # Parity with the server is tested in CI.
 BRIDGE_V2 = "xlop.bridge.v2"
 BRIDGE_V3 = "xlop.bridge.v3"
+MIND_FEATURE = "xlop.mind.v1"
+MIND_FIELDS = {"curiosity", "creativity", "social", "safety", "fatigue"}
+MIND_EVENTS = ("move", "visit", "blocked", "rest", "legend", "build", "dialogue")
 CIVILIZATION_IDEAS = "xlop.civilization-ideas.v1"
 CIV_BIOMES = {"forest": "les", "meadow": "louka", "wetland": "mokřad", "mountain": "hory",
               "desert": "poušť", "snow": "sníh", "mystic": "tajemný kraj"}
@@ -344,6 +347,11 @@ def _wire_packet(raw, version):
         if choices is None:
             return None
         bounded["choices"] = choices
+        if "mind" in context:
+            mind = valid_mind(context["mind"])
+            if mind is None:
+                return None
+            bounded["mind"] = mind
     else:
         for field in ("x", "y"):
             value = context.get(field)
@@ -359,6 +367,17 @@ def _wire_packet(raw, version):
                 return None
         bounded["exits"] = exits
     return rid, mode, bounded
+
+
+def valid_mind(value):
+    if not isinstance(value, dict) or set(value) != {"scores", "last"}:
+        return None
+    scores, last = value["scores"], value["last"]
+    if (not isinstance(scores, dict) or set(scores) != MIND_FIELDS
+            or not all(type(score) is int and 0 <= score <= 100 for score in scores.values())
+            or (last is not None and last not in MIND_EVENTS)):
+        return None
+    return {"scores": scores.copy(), "last": last}
 
 
 def goal_choices(value):
@@ -565,7 +584,8 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
     choices = goal_choices(context.get("choices")) if focus == "goal" else ()
     if focus == "goal" and not choices:
         return result(IDLE.copy(), "no_legal_goals", "idle")
-    if focus == "goal":
+    mind = valid_mind(context.get("mind")) if focus == "goal" else None
+    if focus == "goal" and mind is None:
         # Small models often echo the first allowed enum value. Keep rest
         # selectable, but put feasible destinations first (the world already
         # enforces rest after a successful visit).
@@ -595,7 +615,18 @@ async def propose(context, provider, model_url, model, key, diagnostics=None, *,
         if {c["id"] for c in choices} == {"build_house", "build_well", "rest"}:
             system = ("Jsi stavitel ve fantasy hře. Vyber domek, studnu nebo odpočinek. "
                       "Vyber jen jednu z nabídek a vrať JSON s jediným klíčem goal_id.")
-        message = json.dumps(choices, ensure_ascii=False, separators=(",", ":"))
+        if mind is not None:
+            system = ("Vyber cíl podle stavu postavy. Tip: unavená postava může zvolit rest, "
+                      "zvědavá průzkum. Nejsou to příkazy. Vrať jen JSON s goal_id.")
+            scores = mind["scores"]
+            last = dict(zip(MIND_EVENTS, ("pohyb", "návštěva", "zablokovaná cesta", "odpočinek",
+                                          "legenda", "stavba", "rozhovor"))).get(mind["last"], "zatím žádná")
+            system += (f" Mohu i nečinně čekat. Kreativita {scores['creativity']}/100, "
+                       f"kontakt {scores['social']}/100, bezpečí {scores['safety']}/100. Poslední činnost: {last}.")
+            message = (f"Moje únava je {scores['fatigue']} ze 100, zvědavost {scores['curiosity']} ze 100 a mohu zvolit:\n"
+                       + "; ".join(choice["id"] + ": " + choice["label"] for choice in choices))
+        else:
+            message = json.dumps(choices, ensure_ascii=False, separators=(",", ":"))
         tokens = 48
     elif focus == "dialogue":
         history = context["history"]
@@ -890,7 +921,7 @@ async def run(state, adapter, diagnostics=None, *, legacy=False):
             async with asyncio.timeout(seconds):
                 async with NoRedirectConnect(
                     uri, additional_headers={"Authorization": "Bearer " + state["token"]},
-                    subprotocols=None if legacy else [BRIDGE_V3, BRIDGE_V2, CIVILIZATION_IDEAS],
+                    subprotocols=None if legacy else [BRIDGE_V3, BRIDGE_V2, CIVILIZATION_IDEAS, MIND_FEATURE],
                     proxy=None, compression=None, max_size=FRAME_LIMIT, max_queue=4,
                     open_timeout=10, close_timeout=2, ping_interval=15, ping_timeout=10, **options
                 ) as websocket:

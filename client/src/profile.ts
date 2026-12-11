@@ -1,9 +1,18 @@
 export type Profile = {
   id: string; username: string; nickname: string; avatar: string; bio: string; worldId: string; kind: 'human';
 };
+const needLabels = {
+  curiosity: 'Zvědavost', creativity: 'Kreativita', social: 'Společenský kontakt',
+  safety: 'Potřeba bezpečí', fatigue: 'Únava',
+};
+type Need = keyof typeof needLabels;
+type Mind = {
+  scores: Record<Need, number>; status: 'active' | 'paused' | 'offline' | 'unsupported';
+  last: string | null; savedAt: string | null; goal: string | null; nextDecisionAt: number | null;
+};
 type Companion = {
   id: string; name: string; model: string; personality: string; avatar: string;
-  paused: boolean; sharing: boolean; connected: boolean; paired?: boolean; autonomy_enabled?: boolean;
+  paused: boolean; sharing: boolean; connected: boolean; paired?: boolean; autonomy_enabled?: boolean; mind?: Mind;
 };
 
 class ApiError extends Error {
@@ -64,8 +73,56 @@ export function mountProfile(handlers: {
     return record.connected ? 'AI připojena' : record.paired ? 'Spárováno · místní program není připojen' : 'AI nepřipojena';
   }
 
+  const mindPanel = el('[data-testid=ai-mind]');
+  const bars = el('[data-testid=ai-mind-bars]');
+  const meters = new Map<Need, {bar: HTMLMeterElement; value: HTMLElement}>();
+  let lastMind: string | undefined;
+
+  function showMind(mind?: Mind) {
+    mindPanel.hidden = !mind;
+    if (!mind) { lastMind = undefined; return; }
+    const key = JSON.stringify(mind);
+    if (lastMind === key) return;
+    lastMind = key;
+    if (!meters.size) {
+      for (const [k, label] of Object.entries(needLabels) as [Need, string][]) {
+        const row = document.createElement('label');
+        const text = document.createElement('span');
+        text.textContent = label;
+        const bar = document.createElement('meter');
+        bar.min = 0; bar.max = 100;
+        bar.setAttribute('aria-label', label);
+        const value = document.createElement('span');
+        row.append(text, bar, value);
+        bars.append(row);
+        meters.set(k, {bar, value});
+      }
+    }
+    for (const [k, {bar, value}] of meters) {
+      const n = mind.scores[k];
+      const valid = Number.isInteger(n) && n >= 0 && n <= 100;
+      bar.value = valid ? n : 0;
+      value.textContent = valid ? String(n) + ' / 100' : '–';
+    }
+    const state = {active: 'Aktivní · poslední uložený stav', paused: 'Pozastaveno · beze změn',
+      offline: 'Nepřipojeno · poslední uložený stav', unsupported: 'Připojený most potřeby nepodporuje'};
+    const events: Record<string, string> = {move: 'Pohyb', visit: 'Návštěva místa',
+      blocked: 'Přerušená cesta', rest: 'Začátek odpočinku', legend: 'Zapsaná legenda',
+      build: 'Dokončená stavba', dialogue: 'Dokončený rozhovor'};
+    const timeLabel = (t: Date) => new Intl.DateTimeFormat('cs-CZ', {hour:'2-digit', minute:'2-digit', second:'2-digit'}).format(t);
+    const saved = mind.savedAt ? new Date(mind.savedAt) : null;
+    const next = mind.nextDecisionAt == null ? null : new Date(mind.nextDecisionAt * 1000);
+    el('[data-testid=ai-mind-state]').textContent = state[mind.status] + (saved ? ' · ' + timeLabel(saved) : '');
+    el('[data-testid=ai-mind-activity]').textContent = [
+      mind.goal ? 'Zvolený cíl: ' + mind.goal : 'Bez zvoleného cíle',
+      mind.last && Object.hasOwn(events, mind.last) ? 'Poslední činnost: ' + events[mind.last] : '',
+      next ? 'Další možnost volby od ' + timeLabel(next) : '',
+    ].filter(Boolean).join(' · ');
+  }
+
   function updateButtons() {
     el('[data-testid=ai-status]').textContent = stateText(companion);
+    showMind(companion?.mind);
     button('ai-pair').disabled = busy || !companion;
     button('ai-disconnect').disabled = busy || !companion;
     button('ai-revoke').disabled = busy || !companion;
@@ -269,6 +326,7 @@ export function mountProfile(handlers: {
     const enabled = !companion.autonomy_enabled;
     void task(async () => {
       companion = (await api<{companion: Companion}>('/companion/autonomy', 'PUT', { enabled })).companion;
+      await reloadCompanion(false);
       status(enabled ? 'Autonomie povolena.' : 'Autonomie zastavena.');
     }, 'Autonomii se nepodařilo změnit. Zkus to znovu.');
   });

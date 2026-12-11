@@ -440,3 +440,10 @@ html[data-game-mode] { overflow: hidden; overscroll-behavior: none; background: 
   .mode-menu button { padding-inline: .33rem; }
   .retro-toggle { max-width: calc(100% - 10.2rem); font-size: .74rem; line-height: 1.15; }
 }
+
+.ai-mind { border-block: 1px solid var(--line); padding-block: .55rem; }
+.ai-mind h4 { margin: 0 0 .25rem; }
+.ai-mind-bars { max-width: 32rem; margin-block: .4rem; }
+.ai-mind-bars label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.4rem, .65fr) max-content;
+  align-items: center; gap: .45rem; font-size: .82rem; }
+.ai-mind-bars meter { width: 100%; }

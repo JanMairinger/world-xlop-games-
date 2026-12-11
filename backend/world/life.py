@@ -1,4 +1,5 @@
 """Server-owned, opt-in companion goals and a factual, bounded world chronicle."""
+import os
 import time
 import uuid
 from collections import deque
@@ -7,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from fastapi import APIRouter, Request
 
 from . import planner
+from .mind import Event as MindEvent, Mind, MindStore, elapsed_ms
 
 STEP_SECONDS = 5.1  # At most 12 steps per minute, like the existing bridge quota.
 REST_SECONDS = 45
@@ -35,6 +37,8 @@ class LifeState:
     blocked: int = 0
     steps: int = 0
     display: tuple = field(default_factory=tuple)
+    mind: Mind | None = None
+    mind_clock: float | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,7 @@ class Life:
         self.world = None
         self.genesis_state = None
         self.builder = None
+        self.mind = None
         self.inference = deque()
         self.busy = None
         self.router = APIRouter(prefix="/api/v1")
@@ -58,6 +63,7 @@ class Life:
 
     async def initialize(self, world, genesis_state=None):
         self.world, self.genesis_state = world, genesis_state
+        self.mind = MindStore() if os.getenv("WORLD_MIND_ENABLED") == "1" else None
         self.inference.clear()
         self.busy = None
         async with await self.store.connect() as conn:
@@ -95,6 +101,19 @@ class Life:
                 CREATE INDEX IF NOT EXISTS xlop_life_chronicle_world
                     ON xlop_life_chronicle(world_id,id DESC)
             """)
+            if self.mind is not None:
+                await self.mind.initialize(conn)
+
+    async def mind_profile(self, conn, actor, state, *, enabled):
+        data = await self.mind.read(conn, actor) or Mind()
+        state = state if enabled else None
+        now = time.time()
+        site = self.sites().get(state.goal) if state and state.goal else None
+        resting = enabled and data.rest_until > now
+        return {"scores": data.scores(), "last": data.last, "savedAt": data.saved_at,
+                "goal": site.label if site else "Odpočinek" if resting else
+                    "Vytvořit legendu" if state and data.legend_cycle == state.cycle and state.cycle else None,
+                "nextDecisionAt": state.ready if state and not state.goal and state.ready > now else None}
 
     async def chronicle(self, request: Request):
         self.identity.check_origin(request)
@@ -110,18 +129,19 @@ class Life:
                              "kind": r[3], "place": r[4], "created_at": r[5].isoformat()}
                             for r in rows]}
 
-    async def load(self, actor):
+    async def load(self, actor, *, mind=False):
         async with await self.store.connect() as conn:
             cursor = await conn.execute("""
                 SELECT x,y,goal,cycle,ready,lore_at,lore_site,recent,next_step,steps FROM xlop_life_state
                 WHERE world_id=%s AND actor_id=%s
             """, (actor["worldId"], actor["id"]))
             row = await cursor.fetchone()
+            needs = (await self.mind.read(conn, actor) or Mind()) if mind and self.mind else None
         if row is None:
-            return LifeState()
+            return LifeState(mind=needs)
         x, y, goal, cycle, ready, lore_at, lore_site, recent, next_step, steps = row
         return LifeState(x, y, goal, str(cycle) if cycle else None, ready, lore_at, lore_site, tuple(recent),
-                         next_step=next_step, steps=steps)
+                         next_step=next_step, steps=steps, mind=needs)
 
     async def _events(self, conn, actor, cycle, kinds, place):
         for kind in kinds:
@@ -136,7 +156,9 @@ class Life:
             )
         """, (actor["worldId"], actor["worldId"], HISTORY_LIMIT))
 
-    async def save(self, actor, state, *, kinds=(), place=None):
+    async def save(self, actor, state, *, kinds=(), place=None, mind_event=None, mind_changes=None):
+        mark = max(state.mind_clock, time.monotonic()) if state.mind_clock is not None else None
+        needs = None
         async with await self.store.connect() as conn:
             await conn.execute("""
                 INSERT INTO xlop_life_state (world_id,actor_id,x,y,goal,cycle,ready,lore_at,lore_site,recent,next_step,steps)
@@ -149,14 +171,20 @@ class Life:
                   state.lore_at, state.lore_site, list(state.recent), state.next_step, state.steps))
             if kinds:
                 await self._events(conn, actor, state.cycle, kinds, place)
+            if mark is not None:
+                needs = await self.mind.update(conn, actor, elapsed_ms(state.mind_clock, mark), time.time(),
+                                               event=mind_event, **(mind_changes or {}))
+        if needs is not None:
+            state.mind, state.mind_clock = needs, mark
 
     def sites(self):
         return {site.id: site for site in planner.sites_for(self.world)}
 
     async def view(self, actor, state, *, running=True, replying=False):
         site = self.sites().get(state.goal) if running else None
+        rest_until = state.mind.rest_until if state.mind_clock is not None else state.ready
         status = ("replying" if replying else "exploring" if site else
-                  "resting" if running and state.ready > time.time() else "idle")
+                  "resting" if running and rest_until > time.time() else "idle")
         display = status, site.label if site else None
         if state.display != display:
             await self.on_actor(actor, {"type": "life_status", "status": status, "label": display[1]})
@@ -191,7 +219,7 @@ class Life:
                          if site.label == turn.context["landmark"]), None)
             if site:
                 candidate = replace(state, lore_at=0, lore_site=site.id)
-                await self.save(actor, candidate)
+                await self.save(actor, candidate, mind_changes={"legend_cycle": turn.cycle})
                 self._swap(state, candidate)
 
     async def tick(self, actor, state, values):
@@ -216,7 +244,8 @@ class Life:
                         await self.arrived(actor, state, site, (x, y), now)
                     else:
                         candidate = replace(state, x=x, y=y, next_step=now+STEP_SECONDS, blocked=0, steps=state.steps+1)
-                        await self.save(actor, candidate)
+                        await self.save(actor, candidate,
+                                        mind_event=MindEvent("move", f"{state.cycle}:step:{candidate.steps}"))
                         self._swap(state, candidate)
                 # A negotiated world portal is one cardinal move even if its
                 # endpoints jump across the untouched legacy boundary tile.
@@ -230,7 +259,8 @@ class Life:
 
         await self.view(actor, state)
         site = self.sites().get(state.lore_site)
-        if site and state.cycle and state.lore_at <= now:
+        if (site and state.cycle and state.lore_at <= now and
+                (state.mind_clock is None or state.mind.legend_cycle == state.cycle)):
             if not self._budget(now):
                 return None, 15
             # Reserve the persistent quota before inference (restart or bad output
@@ -239,12 +269,14 @@ class Life:
                                      "landmark": site.label} |
                             ({"evolution": True} if site.id.startswith("e_") else {}), cycle=state.cycle)
             candidate = replace(state, lore_at=now+LORE_COOLDOWN, lore_site=None)
-            await self.save(actor, candidate)
+            await self.save(actor, candidate, mind_changes={"legend_cycle": None})
             self._swap(state, candidate)
             self._reserve(actor, now)
             return turn, 0
         if state.ready > now:
             return None, min(30, max(.05, state.ready-now))
+        if state.mind_clock is not None:
+            return await self._mind_offer(actor, state, now, here, occupied)
         if self.builder and self.builder.enabled(actor) and self._budget(now):
             answer = await self.on_actor(actor, {"type": "life_build_offer"})
             if answer and (offer := answer.get("offer")):
@@ -272,23 +304,50 @@ class Life:
         return LifeTurn("goal", {"choices": [planner.public_choice(site) for site in available]},
                         cycle=state.cycle), 0
 
+    async def _mind_offer(self, actor, state, now, here, occupied):
+        if not self._budget(now):
+            return None, 15
+        choices = [{"id": "rest", "label": "Odpočinout si"}, {"id": "wait", "label": "Zůstat v klidu"}]
+        if state.lore_at <= now and state.recent and (last := self.sites().get(state.recent[-1])) and last.tile == here:
+            choices.append({"id": "write_legend", "label": "Vytvořit legendu"})
+        offer = None
+        if self.builder and self.builder.enabled(actor):
+            answer = await self.on_actor(actor, {"type": "life_build_offer"})
+            if answer and (offer := answer.get("offer")):
+                from .construction import CHOICES
+                choices.extend({"id": key, "label": label} for key, (_, label) in CHOICES.items())
+        feasible = planner.choices(self.world, here, occupied, tuple(reversed(state.recent)))
+        reserved = {option["id"] for option in choices} | {"write_legend", "build_house", "build_well"}
+        choices.extend(planner.public_choice(site) for site in feasible if site.id not in reserved)
+        candidate = replace(state, x=here[0], y=here[1], ready=now+RETRY_SECONDS,
+                            cycle=str(uuid.uuid4()), lore_site=None, steps=0)
+        await self.save(actor, candidate, mind_changes={"legend_cycle": None})
+        self._swap(state, candidate)
+        self._reserve(actor, now)
+        return LifeTurn("goal", {"choices": choices[:planner.MAX_CHOICES], "mind": state.mind.context()},
+                        cycle=state.cycle, construction=offer), 0
+
     async def _blocked(self, actor, state, now):
         state.blocked += 1
         state.next_step = now + STEP_SECONDS
         if state.blocked >= MAX_BLOCKS:
             candidate = replace(state, goal=None, cycle=None, lore_site=None,
                                 ready=now+RETRY_SECONDS, blocked=0)
-            await self.save(actor, candidate)
+            await self.save(actor, candidate, mind_event=MindEvent("blocked", f"{state.cycle}:blocked"))
             self._swap(state, candidate)
 
     async def arrived(self, actor, state, site, here, now):
         recent = tuple(s for s in state.recent if s != site.id) + (site.id,)
-        candidate = replace(state, x=here[0], y=here[1], goal=None,
-                            blocked=0, next_step=now+STEP_SECONDS, ready=now+REST_SECONDS,
-                            lore_site=site.id if state.lore_at <= now else None, recent=recent[-RECENT_SITES:])
+        using_mind = state.mind_clock is not None
+        candidate = replace(state, x=here[0], y=here[1], goal=None, blocked=0,
+                            next_step=now+STEP_SECONDS, ready=now+(RETRY_SECONDS if using_mind else REST_SECONDS),
+                            lore_site=site.id if not using_mind and state.lore_at <= now else None,
+                            recent=recent[-RECENT_SITES:])
         # Arrivals are part of the same transaction as the persisted tile;
         # never create these facts merely because the model proposed a goal.
-        await self.save(actor, candidate, kinds=("visit", "goal_completed", "rest"), place=site.label)
+        kinds = ("visit", "goal_completed") if using_mind else ("visit", "goal_completed", "rest")
+        await self.save(actor, candidate, kinds=kinds, place=site.label,
+                        mind_event=MindEvent("visit", f"{state.cycle}:visit", site.id))
         self._swap(state, candidate)
 
     async def finish(self, actor, state, turn, proposal, values):
@@ -297,20 +356,40 @@ class Life:
         kind = proposal["type"]
         if kind == "idle":
             return "idle", "idle"
-        if turn.construction is not None:
+        if turn.construction is not None and (state.mind_clock is None or proposal.get("goal_id") in {
+            "build_house", "build_well"
+        }):
             if kind != "goal" or proposal["goal_id"] == "rest":
                 return "idle", "idle"
-            result = await self.on_actor(actor, {"type": "life_build", "offer": turn.construction,
-                                                 "goal_id": proposal["goal_id"]})
-            return ("applied", "applied") if result and result.get("accepted") else ("rejected", "not_applied")
+            updated = None
+
+            async def building(conn):
+                nonlocal updated
+                updated = await self.mind.update(conn, actor, 0, time.time(),
+                    event=MindEvent("build", f"{turn.construction.id}:build"))
+
+            action = {"type": "life_build", "offer": turn.construction, "goal_id": proposal["goal_id"]}
+            if state.mind_clock is not None:
+                action["on_insert"] = building
+            result = await self.on_actor(actor, action)
+            if result and result.get("accepted"):
+                if updated is not None:
+                    state.mind = updated
+                return "applied", "applied"
+            return "rejected", "not_applied"
         if turn.mode == "lore":
             from .imagination import Job
             job = Job(turn.cycle, "lore", actor["ownerId"], actor["id"], actor["worldId"], 0, turn.context)
             region = self.world.genesis.region_at(state.x, state.y) if (
                 self.genesis_state and type(state.x) is int and type(state.y) is int) else None
 
+            updated = None
             async def chronology(conn):
+                nonlocal updated
                 await self._events(conn, actor, turn.cycle, ("legend",), turn.context["landmark"])
+                if state.mind_clock is not None:
+                    updated = await self.mind.update(conn, actor, 0, time.time(),
+                        event=MindEvent("legend", f"{turn.cycle}:legend"))
                 if region:
                     try:
                         await self.genesis_state.annotate(region.id, actor["id"], "ai",
@@ -320,6 +399,8 @@ class Life:
 
             result = await self.imagination.record_autonomous(actor, job, proposal, chronology)
             if result == "applied":
+                if updated is not None:
+                    state.mind = updated
                 if region:
                     await self.on_actor(actor, {"type": "life_region_refresh"})
                 if self.world.evolution and state.x is not None and state.y is not None and state.x >= 64:
@@ -330,11 +411,21 @@ class Life:
 
         now = time.time()
         here = values["x"], values["y"]
-        if proposal["goal_id"] == planner.REST.id:
+        choice = proposal["goal_id"]
+        if state.mind_clock is not None and choice == "wait":
+            return "idle", "idle"
+        if state.mind_clock is not None and choice == "write_legend":
+            last = self.sites().get(state.recent[-1]) if state.recent else None
+            if last is None or last.tile != here or state.lore_at > now:
+                return "rejected", "not_applied"
+            candidate = replace(state, lore_site=last.id, ready=now)
+            await self.save(actor, candidate, mind_changes={"legend_cycle": state.cycle})
+        elif choice == planner.REST.id:
             candidate = replace(state, ready=now+REST_SECONDS)
-            await self.save(actor, candidate, kinds=("rest",))
+            await self.save(actor, candidate, kinds=("rest",), mind_event=MindEvent("rest", f"{state.cycle}:rest"),
+                            mind_changes={"rest_until": candidate.ready})
         else:
-            site = self.sites().get(proposal["goal_id"])
+            site = self.sites().get(choice)
             if not site or not planner.route(self.world, here, site.tile, values.get("occupied", ())):
                 return "rejected", "unreachable"
             candidate = replace(state, goal=site.id, blocked=0, next_step=max(now, state.next_step))

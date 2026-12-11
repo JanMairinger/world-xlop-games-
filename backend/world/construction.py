@@ -120,7 +120,7 @@ class Builder:
                     return Offer(request_id, actor["id"], region_id, *point)
         return None
 
-    async def construct(self, actor, offer, goal_id, occupied):
+    async def construct(self, actor, offer, goal_id, occupied, *, on_insert=None):
         choice = CHOICES.get(goal_id) if isinstance(goal_id, str) else None
         if not choice or not self.enabled(actor) or not isinstance(offer, Offer) or offer.actor != actor["id"]:
             return False
@@ -155,7 +155,10 @@ class Builder:
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id
             """, (self.world, offer.region, offer.id, actor["id"], actor["name"], plan["name"],
                   choice[0], offer.x, offer.y))
-            return await built.fetchone() is not None
+            inserted = await built.fetchone() is not None
+            if inserted and on_insert:
+                await on_insert(conn)
+            return inserted
 
     async def overlay(self, conn, region_id):
         row = await (await conn.execute("""

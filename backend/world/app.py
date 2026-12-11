@@ -358,7 +358,8 @@ class Hub:
                 return {"offer": await self.civilization.builder.offer(actor, occupied_tiles() | {(player.x, player.y)})}
             if kind == "life_build" and self.civilization and self.civilization.builder:
                 built = await self.civilization.builder.construct(
-                    actor, action["offer"], action["goal_id"], occupied_tiles() | {(player.x, player.y)})
+                    actor, action["offer"], action["goal_id"], occupied_tiles() | {(player.x, player.y)},
+                    on_insert=action.get("on_insert"))
                 if built:
                     for viewer in self.connected.values():
                         if not viewer.civilization or not viewer.player:

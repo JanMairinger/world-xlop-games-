@@ -79,6 +79,18 @@ jobs:
         run: |
           python -m pip install -r e2e/requirements.txt
           python -m playwright install --with-deps chromium
+      - name: Verify opted-in AI needs, owner view and restart in an independent world
+        env:
+          XLOP_E2E_URL: http://127.0.0.1:4185
+          XLOP_E2E_RESTART: docker compose -p xlop-world-mind --env-file .env.mind restart api
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4185\nWORLD_MIND_ENABLED=1\n' "$(openssl rand -hex 24)" > .env.mind
+          mind() { docker compose -p xlop-world-mind --env-file .env.mind "$@"; }
+          trap 'mind logs --no-color --tail 40; mind down --volumes --remove-orphans' EXIT
+          mind up --build --detach --wait
+          python -m unittest discover -s e2e -p mind_acceptance.py -v
       - name: Start isolated local stack from a restrictive checkout
         run: |
           umask 077
