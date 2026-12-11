@@ -28,7 +28,7 @@ def objective(page, target, mobile):
         for key, x, y in route(pos(page), target):
             page.get_by_test_id("move-" + DIRECTIONS[key][0]).tap()
             expect_pos(page, x, y)
-            page.wait_for_timeout(145)
+            page.wait_for_timeout(265)
         page.get_by_test_id("quest-interact").tap()
 
 
