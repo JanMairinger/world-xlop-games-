@@ -96,3 +96,5 @@ Toto je pouze zkouška místní inference se syntetickými daty: výběr cíle,
 návaznost na předchozí repliku o Lyrii a návrh legendy o Kromé.
 Nedotýká se běžící hry, databáze ani skutečných rozhovorů. Pokud čerstvě
 spuštěný model překročí časový limit, nech jej načíst a zkoušku zopakuj.
+
+Při opakování odpovědí viz [obnova krátkého kontextu, limity a návrat](../docs/AI-BRIDGE-DIALOGUE-RECOVERY.md).
