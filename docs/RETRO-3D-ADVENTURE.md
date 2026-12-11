@@ -1,5 +1,7 @@
 # Retro 3D Adventure: Gemma Village
 
+> Historický popis prototypu. Navazující rozšíření popisuje [Echo v Open World 3D](OPEN-WORLD-3D.md).
+
 Experimentální fáze A, nikoli vydání 0.8.0. Otevři Gemma Village, vstup do světa a zvol **3D Adventure (experimentální)**. V režimu celé obrazovky má stejná volba zkratku **3D**, návrat tlačítkem **2D**. Po načtení stránky je výchozí původní 2D Classic.
 
 - **PC:** WASD chodí a úkročí vzhledem ke směru pohledu, šipky nahoru/dolů jdou vpřed/vzad, šipky doleva/doprava se rozhlížejí. Kliknutím do pohledu požádáš o zachycení myši. Když ho prohlížeč odmítne, táhni levým tlačítkem nebo použij šipky. **E** spustí dostupnou akci; **Esc** uvolní myš. **PgUp/PgDn** rozhlížejí nahoru/dolů a **Home** vrátí pohled do roviny. V nabídce **Více** je nastavení grafiky.

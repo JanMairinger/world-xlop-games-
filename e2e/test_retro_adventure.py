@@ -1,4 +1,4 @@
-"""Phase A: opt-in real WebGL, unchanged authoritative local multiplayer and 2D fallback."""
+"""Opt-in real WebGL, unchanged authoritative local multiplayer and 2D fallback."""
 import json
 import re
 import unittest
@@ -11,28 +11,7 @@ from test_multiplayer import (EXEC, OUT, cross_north_gate, expect_peer, expect_p
                               game, join, pos, screenshot_on_failure, self_id)
 from test_profiles_ai import bridge, context, propose
 
-CHROMIUM = ['--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-RETRO = 'retro-canvas'
-WALK = {'ArrowUp': 'KeyW', 'ArrowDown': 'KeyS', 'ArrowLeft': 'KeyA', 'ArrowRight': 'KeyD'}
-DENY_LOCK = """Element.prototype.requestPointerLock = () => Promise.reject(new Error('fixture: denied'));"""
-
-
-def switch(page, hud=False):
-    selector = 'retro-hud-toggle' if hud else 'retro-toggle'
-    button = page.get_by_test_id(selector)
-    button.tap() if page.evaluate('matchMedia("(any-pointer: coarse)").matches') else button.click()
-    try:
-        expect(page.get_by_test_id(RETRO)).to_have_attribute('data-retro-draws', re.compile('[12]'))
-    except AssertionError:
-        print([msg.text for msg in page.console_messages() if msg.type in ('error','warning')], flush=True)
-        raise
-
-
-def walk(page, path, *, relative=True):
-    for key, x, y in path:
-        page.keyboard.press(WALK[key] if relative else key)
-        expect_pos(page, x, y)
-        page.wait_for_timeout(265)
+from retro_browser import CHROMIUM, RETRO, DENY_LOCK, switch, walk
 
 
 class RetroAdventureAcceptance(unittest.TestCase):
@@ -140,12 +119,16 @@ class RetroAdventureAcceptance(unittest.TestCase):
             self.assertEqual(count, 2)
             walk(scout, route(pos(scout),(14,1)))
             cross_north_gate(scout, sockets[-1], sid, outbound, key="KeyW")
-            expect(scout.get_by_test_id(RETRO)).to_have_count(0)
-            expect(scout.locator('#mode-feedback')).to_contain_text('Za branou')
-            expect(scout.get_by_test_id('retro-hud-toggle')).to_be_disabled()
+            expect(canvas).to_be_visible()
+            expect(canvas).to_have_attribute('data-retro-terrain', re.compile(r'^(?!pending|legacy)[a-z]+$'))
+            expect(canvas).to_have_attribute('data-retro-pending','0')
+            expect(scout.get_by_test_id('retro-hud-toggle')).to_have_attribute('aria-pressed','true')
+            scout.screenshot(path=OUT / 'open-world-3d-north-desktop.png', animations='disabled')
             scout.wait_for_timeout(265)
-            scout.keyboard.press('ArrowDown')
+            scout.keyboard.press('KeyS')
             expect_pos(scout,14,1)
+            expect(canvas).to_have_attribute('data-retro-terrain','legacy')
+            expect_peer(classic,sid,(14,1))
             self.assertEqual(len(sockets), count)
             scout.reload(wait_until='domcontentloaded')
             expect(game(scout)).to_have_attribute('data-self-id', sid)

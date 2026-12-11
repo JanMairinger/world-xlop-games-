@@ -1,11 +1,15 @@
 import { paintGateway, paintSprite, type SpriteKind } from './art';
 import { worldGates } from './gates';
-import type { Player, Point, World } from './protocol';
-import { bufferSize, clipDepth, inVillage, pitchBasis, settings, type Quality } from './retro-model';
+import type { BuildingKind, Civilization, ObjectKind, Player, Point, Region, World } from './protocol';
+import { bufferSize, clipDepth, pitchBasis, settings, type Quality } from './retro-model';
+
+import { CHUNK, chunkOf, MAX_GPU_CHUNKS, nearbyChunks, RetroTerrain, UPLOADS_PER_FRAME, type ChunkPoint } from './retro-terrain';
 
 const atlasSize = 128, cell = 32, stride = 6;
 const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree', 'gate',
-  'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss'] as const;
+  'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss',
+  'forest','meadow','gravel','marsh','sand','snow','mystic','snowtree','fog','return',
+  'spring','bloom','pebble','seed','quest'] as const;
 // 8 atlas columns × 4 rows, including spare cells. WebGL 1 power-of-two.
 const atlasWidth = 256;
 type Texture = typeof textureNames[number];
@@ -61,6 +65,13 @@ function atlasCanvas() {
   sheet.width = atlasWidth; sheet.height = atlasSize;
   const g = sheet.getContext('2d')!;
   const themes = {
+    forest: ['#344b38','#455f3c','#263e35','#6d8260'],
+    meadow: ['#5b7046','#75844c','#475f3e','#96a55c'],
+    gravel: ['#64616b','#837e87','#525360','#aaa1a0'],
+    marsh: ['#3b5f51','#4a7062','#2a5049','#8b9b69'],
+    sand: ['#95774c','#ab8955','#806043','#cbab6b'],
+    snow: ['#929fb2','#b1becd','#6d839c','#dbe7ee'],
+    mystic: ['#4e466d','#6a577b','#3c3657','#996b9e'],
     grass: ['#455b4d', '#506b52', '#354c47', '#809169'],
     path: ['#84705e', '#a88d6f', '#6c584e', '#b69b74'],
     water: ['#285767', '#3d7c85', '#224858', '#79a7a5'],
@@ -92,18 +103,25 @@ function atlasCanvas() {
         }
       }
       if (name === 'water') { pixel(sparkle, 9, 19, 9, 1); pixel(light, 18, 22, 8, 1); }
-      if (name === 'grass') pixel(sparkle, 22, 9, 2, 1);
-    } else if (name === 'tree') {
+      if (name === 'grass' || i >= 17) pixel(sparkle, 22, 9, 2, 1);
+    } else if (name === 'tree' || name === 'snowtree') {
       pixel('#392d35', 14, 17, 5, 15); pixel('#836951', 14, 22, 2, 10);
       for (let i = 0; i < 6; i++) {
         const start = 13 - i * 2, width = 6 + i * 4;
         pixel('#234e46', start, 1 + i * 4, width, 7);
         pixel('#507d63', start + 1, 1 + i * 4, width - 3, 3);
-        pixel('#6b9375', start + 2, 2 + i * 4, Math.ceil(width / 2), 1);
+        pixel(name === 'snowtree' ? '#b5c7d7' : '#6b9375', start + 2, 2 + i * 4, Math.ceil(width / 2), 1);
       }
-    } else if (name === 'gate') {
+    } else if (name === 'gate' || name === 'return') {
       g.translate(0, 32); g.rotate(-Math.PI / 2);
-      paintGateway(g, 32, false);
+      paintGateway(g, 32, name === 'return');
+    } else if (name === 'fog') {
+      pixel('#2b2b40',0,0,32,32);
+    } else if (name === 'quest' || name === 'spring' || name === 'bloom' || name === 'pebble' || name === 'seed') {
+      const color = {quest:'#ffda86',spring:'#85ced6',bloom:'#b0edff',pebble:'#a0afd4',seed:'#ffc45d'}[name];
+      pixel('#272137',11,4,10,24); pixel('#272137',6,10,20,12);
+      pixel(color,13,6,6,20); pixel(color,8,12,16,8);
+      pixel('#fff5d5',12,12,4,4);
     } else {
       painter.clearRect(0, 0, 24, 24);
       paintSprite(painter, name as SpriteKind);
@@ -157,44 +175,122 @@ function actorSprite(w: Writer, x: number, z: number, size: number, name: Textur
   point(w, bottom, u0, v1, -half); point(w, top, u1, v0, half); point(w, top, u0, v0, -half);
 }
 
-function buildVillage(world: World) {
+const rooms = new Set(['9:0','18:0','23:0','29:6','29:15','0:6','0:15']);
+const grounds = {forest:'forest', meadow:'meadow', mountain:'gravel', wetland:'marsh',
+  desert:'sand', snow:'snow', mystic:'mystic'} as const;
+const objects = { snow_bloom:'bloom', river_stone:'pebble', sun_seed:'seed' } as const;
+type Feature = { type: 'path' | 'quest' | BuildingKind | ObjectKind; x: number; y: number };
+
+function features(state?: Civilization, quest?: Point) {
+  const result = new Map<string, Feature[]>();
+  function add(p: Point, type: Feature['type']) {
+    const key = chunkOf(p.x,p.y);
+    const list = result.get(key) ?? [];
+    list.push({x:p.x,y:p.y,type}); result.set(key,list);
+  }
+  for (const p of state?.settlement?.paths ?? []) add(p,'path');
+  for (const b of state?.settlement?.buildings ?? []) add(b,b.kind);
+  for (const item of state?.objects ?? []) add(item,item.kind);
+  if (quest) add(quest,'quest');
+  return result;
+}
+
+function crossed(w: Writer, x: number, z: number, width: number, h: number, texture: Texture, lift = 0) {
+  billboard(w,x,z,1,0,width,h,texture,lift);
+  billboard(w,x,z,0,1,width,h,texture,lift);
+}
+
+function hut(w: Writer, x: number, z: number, width: number, depth: number, h: number) {
+  box(w, x,z,width,depth,h,'timber');
+  const a = x-width*.58, b = x+width*.58, n = z-depth*.58, s = z+depth*.58, ridge = h+.34;
+  quad(w,[a,h,n],[b,h,n],[b,ridge,z],[a,ridge,z],'roof',.78);
+  quad(w,[a,ridge,z],[b,ridge,z],[b,h,s],[a,h,s],'roof',1);
+  quad(w,[a,h,s],[a,h,n],[a,ridge,z],[a,ridge,z],'timber',.83);
+  quad(w,[b,h,n],[b,h,s],[b,ridge,z],[b,ridge,z],'timber',.68);
+}
+
+function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gates: ReturnType<typeof worldGates>,
+                    overlays: readonly Feature[]) {
   const w: Writer = { data: [], offset: 0 };
-  const rooms = new Set(['9:0','18:0','23:0','29:6','29:15','0:6','0:15']);
-  const gates = worldGates(world).filter(g => !g.returning && inVillage(world, g));
-  const open = new Set(gates.map(g => `${g.x}:${g.y}`));
-  for (let z = 0; z < world.height; z++) {
-    for (let x = 0; x < world.width; x++) {
-      const tile = world.tiles[z][x], code = `${x}:${z}`;
-      const ground = tile === '=' ? 'path' : tile === '~' ? 'water' : 'grass';
+  const x0 = chunk.x*CHUNK, z0 = chunk.y*CHUNK;
+  const localGates = gates.filter(g => chunkOf(g.x,g.y) === chunk.key);
+  let tiles = 0, visibleGates = 0, buildings = 0, items = 0;
+  let biome: string | undefined;
+  for (let z=z0; z<z0+CHUNK; z++) {
+    for (let x=x0; x<x0+CHUNK; x++) {
+      const sample = terrain.sample(x,z,chunk.key);
+      if (!sample) continue;
+      tiles++;
+      const {tile, village, landmark} = sample;
+      biome ??= sample.biome;
+      const gate = localGates.find(g => g.x === x && g.y === z);
+      const ground = tile === '=' ? 'path' : tile === '~' ? 'water' : sample.biome ? grounds[sample.biome] : 'grass';
       const floor = tile === '~' ? -.11 : 0;
-      quad(w, [x,floor,z+1],[x+1,floor,z+1],[x+1,floor,z],[x,floor,z],ground,
-        .86 + (x * 53 + z * 31 + x * z * 17) % 4 * .04);
-      if (tile === '#' && !open.has(code)) {
-        const isHut = rooms.has(code);
-        box(w, x+.5, z+.5, 1, 1, isHut ? 1.37 : 1.04, isHut ? 'timber' : 'stone');
-        // Original decorative guardhouses on already-impassable wall tiles.
-        if (isHut) {
-          const a = x-.07, b = x+1.07, n = z-.06, s = z+1.06, h = 1.3, ridge = 1.82;
-          quad(w, [a,h,n],[b,h,n],[b,ridge,z+.5],[a,ridge,z+.5],'roof',.78);
-          quad(w, [a,ridge,z+.5],[b,ridge,z+.5],[b,h,s],[a,h,s],'roof',1);
-          quad(w, [a,h,s],[a,h,n],[a,ridge,z+.5],[a,ridge,z+.5],'timber',.83);
-          quad(w, [b,h,n],[b,h,s],[b,ridge,z+.5],[b,ridge,z+.5],'timber',.68);
-        }
+      const hash = (x*53 + z*31 + x*z*17) >>> 0;
+      quad(w,[x,floor,z+1],[x+1,floor,z+1],[x+1,floor,z],[x,floor,z],ground,.86+(hash%4)*.04);
+      if (tile === '#' && !gate) {
+        if (village && rooms.has(x+':'+z)) hut(w,x+.5,z+.5,1,1,1.30);
+        else if (village) box(w,x+.5,z+.5,1,1,1.04,'stone');
+        else box(w,x+.5,z+.5,1,1,.76+hash%5*.105,
+                 sample.biome === 'desert' ? 'sand' : sample.biome === 'mystic' ? 'mystic' : 'gravel',
+                 sample.biome === 'snow' ? 'snow' : undefined);
       } else if (tile === 'T') {
-        const h = 1.49 + ((x * 29 + z * 17) % 5) * .12;
-        billboard(w, x+.5, z+.5, 1, 0, 1.12, h, 'tree');
-        billboard(w, x+.5, z+.5, 0, 1, 1.12, h, 'tree');
+        crossed(w,x+.5,z+.5,1.12,1.49+(hash%5)*.12,sample.biome === 'snow' ? 'snowtree' : 'tree');
+      }
+      // Never paint a speculative floor. A fog curtain masks the exposed
+      // edge of a received passable tile until the adjacent chunk arrives.
+      if (tile !== '#') {
+        if (!terrain.sample(x-1,z)) quad(w,[x,-.15,z+1],[x,-.15,z],[x,2.4,z],[x,2.4,z+1],'fog');
+        if (!terrain.sample(x+1,z)) quad(w,[x+1,-.15,z],[x+1,-.15,z+1],[x+1,2.4,z+1],[x+1,2.4,z],'fog');
+        if (!terrain.sample(x,z-1)) quad(w,[x,-.15,z],[x+1,-.15,z],[x+1,2.4,z],[x,2.4,z],'fog');
+        if (!terrain.sample(x,z+1)) quad(w,[x+1,-.15,z+1],[x,-.15,z+1],[x,2.4,z+1],[x+1,2.4,z+1],'fog');
+      }
+      if (village && x === world.sign.x && z === world.sign.y) crossed(w,x+.5,z+.5,.68,.68,'sign');
+      if (landmark) {
+        // Props reflect the landmark packet, not a local terrain reroll.
+        if (landmark.kind === 'spring' || landmark.kind === 'oasis') {
+          crossed(w,x+.73,z+.73,.46,.39,'spring',.01);
+        } else if (landmark.kind === 'grove') {
+          crossed(w,x+.77,z+.73,.39,.61,'tree');
+        } else {
+          const h = landmark.kind === 'obelisk' ? 1.25 : landmark.kind === 'peak' ? 1.03 : .48;
+          box(w,x+.76,z+.76,.26,.26,h,landmark.kind === 'obelisk' ? 'mystic' : 'stone');
+        }
+      }
+      if (gate) {
+        visibleGates++;
+        const rx = -gate.dy, rz = gate.dx;
+        for (const side of [-.42,.42]) box(w,x+.5+rx*side,z+.5+rz*side,.13,.13,1.58,'roof');
+        billboard(w,x+.5,z+.5,rx,rz,.49,.43,gate.returning ? 'return' : 'gate',1.25);
       }
     }
   }
-  billboard(w, world.sign.x+.5, world.sign.y+.5, 1, 0, .68, .68, 'sign');
-  billboard(w, world.sign.x+.5, world.sign.y+.5, 0, 1, .68, .68, 'sign');
-  for (const gate of gates) {
-    const x = gate.x+.5, z = gate.y+.5, rx = -gate.dy, rz = gate.dx;
-    for (const side of [-.42,.42]) box(w, x + rx * side,z + rz * side,.13,.13,1.58,'roof');
-    billboard(w, x, z, rx, rz, .46, .45, 'gate', 1.28);
+  for (const p of overlays) {
+    if (!terrain.sample(p.x,p.y,chunk.key)) continue;
+    const x = p.x+.5, z = p.y+.5;
+    if (p.type === 'path') {
+      quad(w,[x-.4,.009,z+.4],[x+.4,.009,z+.4],[x+.4,.009,z-.4],[x-.4,.009,z-.4],'path',.9);
+    } else if (p.type === 'quest') {
+      crossed(w,x,z,.40,.40,'quest',.83);
+    } else if (p.type in objects) {
+      items++;
+      crossed(w,x,z,.28,.28,objects[p.type as ObjectKind],.04);
+    } else {
+      buildings++;
+      // These are view-only; shift props away from tile centre rather
+      // than hiding the camera in them on server-walkable squares.
+      if (p.type === 'house') hut(w,x+.22,z+.20,.49,.49,.89);
+      else if (p.type === 'well') box(w,x+.21,z+.18,.48,.48,.34,'stone','water');
+      else if (p.type === 'market') {
+        for (const d of [-.18,.18]) box(w,x+.21+d,z+.23,.07,.07,.85,'timber');
+        box(w,x+.21,z+.23,.50,.40,.9,'roof','roof',.79);
+      } else {
+        box(w,x+.26,z+.23,.24,.31,.71,'stone');
+        box(w,x-.04,z+.29,.20,.16,.28,'stone');
+      }
+    }
   }
-  return new Float32Array(w.data);
+  return { geometry:new Float32Array(w.data), tiles, visibleGates, buildings, items, biome };
 }
 
 export type RetroRenderer = ReturnType<typeof makeRetroRenderer>;
@@ -203,16 +299,28 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
   const canvas = document.createElement('canvas');
   canvas.className = 'retro-canvas';
   canvas.dataset.testid = 'retro-canvas';
-  canvas.setAttribute('aria-label', '3D pohled na Gemma Village');
+  canvas.setAttribute('aria-label', '3D pohled na svět Echo');
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: true,
     powerPreference: 'low-power', preserveDrawingBuffer: false });
   if (!gl) throw new Error('WebGL unavailable');
 
   const shaders: WebGLShader[] = [], buffers: WebGLBuffer[] = [];
+  const terrain = new RetroTerrain(world), gates = worldGates(world);
+  type Mesh = Omit<ReturnType<typeof buildChunk>,'geometry'> & { buffer: WebGLBuffer; count: number };
+  const meshes = new Map<string, Mesh>();
+  let overlays = new Map<string, Feature[]>();
+  let uploads = 0, meshBytes = 0, evictions = 0;
+  function invalidate(keys: Iterable<string>) {
+    for (const key of keys) {
+      const mesh = meshes.get(key);
+      if (mesh) { gl!.deleteBuffer(mesh.buffer); meshes.delete(key); meshBytes -= mesh.count*stride*4; }
+    }
+  }
   let program: WebGLProgram | null = null, sheet: WebGLTexture | null = null, disposed = false;
   function cleanup() {
     if (disposed) return;
     disposed = true;
+    invalidate(meshes.keys());
     for (const buffer of buffers) gl!.deleteBuffer(buffer);
     for (const shader of shaders) gl!.deleteShader(shader);
     gl!.deleteProgram(program); gl!.deleteTexture(sheet);
@@ -260,16 +368,13 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     const pos = gl.getAttribLocation(program, 'a_pos'), tex = gl.getAttribLocation(program, 'a_uv');
     const dim = gl.getAttribLocation(program, 'a_light');
     for (const a of [pos, tex, dim]) gl.enableVertexAttribArray(a);
-    const map = buffer(), actors = buffer();
-    const geometry = buildVillage(world);
-    gl.bindBuffer(gl.ARRAY_BUFFER, map);
-    gl.bufferData(gl.ARRAY_BUFFER, geometry, gl.STATIC_DRAW);
+    const actors = buffer();
     const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 1));
     const dst = { data: dynamic, offset: 0 };
     gl.bindBuffer(gl.ARRAY_BUFFER, actors);
     gl.bufferData(gl.ARRAY_BUFFER, dynamic.byteLength, gl.DYNAMIC_DRAW);
-    const staticVertices = geometry.length / stride;
     let width = 0, height = 0, actorVertices = 0;
+    let actorsDirty = true;
     let previousPlayers: readonly Player[] | undefined;
     let previousX = -1, previousY = -1, previousQuality = '';
     function bind(source: WebGLBuffer) {
@@ -281,8 +386,28 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
 
     canvas.addEventListener('webglcontextlost', onLoss, { once: true });
     parent.append(canvas);
+    function mark(key: string, value: string | number) {
+      const label = String(value);
+      if (canvas.dataset[key] !== label) canvas.dataset[key] = label;
+    }
     return {
       canvas,
+      setRegion(region: Region) {
+        const dirty = terrain.set(region); invalidate(dirty);
+        if (dirty.length) actorsDirty = true;
+      },
+      removeRegion(id: string) {
+        const dirty = terrain.remove(id); invalidate(dirty);
+        if (dirty.length) actorsDirty = true;
+      },
+      clearRegions() { terrain.clear(); invalidate(meshes.keys()); actorsDirty = true; },
+      setOverlays(state?: Civilization, quest?: Point) {
+        const updated = features(state,quest);
+        for (const key of new Set([...overlays.keys(), ...updated.keys()])) {
+          if (JSON.stringify(overlays.get(key)) !== JSON.stringify(updated.get(key))) invalidate([key]);
+        }
+        overlays = updated;
+      },
       render(position: Point, heading: number, pitch: number, players: readonly Player[], self: string, quality: Quality) {
         if (disposed) return;
         const w = parent.clientWidth, h = parent.clientHeight;
@@ -298,15 +423,16 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           gl!.uniform1f(far, cap.distance);
           gl!.uniform2f(clip, ...clipDepth(cap.distance));
         }
-        if (previousPlayers !== players || previousQuality !== quality ||
+        if (actorsDirty || previousPlayers !== players || previousQuality !== quality ||
             previousX !== Math.round(position.x) || previousY !== Math.round(position.y)) {
-          previousPlayers = players; previousQuality = quality;
+          actorsDirty = false; previousPlayers = players; previousQuality = quality;
           previousX = Math.round(position.x); previousY = Math.round(position.y);
           dst.offset = 0;
-          const local = players.filter(p => p.id !== self && inVillage(world, p) &&
+          const local = players.filter(p => p.id !== self && terrain.sample(p.x,p.y) &&
             (p.x-position.x) ** 2 + (p.y-position.y) ** 2 <= cap.distance ** 2)
             .sort((a,b) => ((a.x-position.x)**2+(a.y-position.y)**2) - ((b.x-position.x)**2+(b.y-position.y)**2));
-          if (!local.some(p => p.kind === 'ai' && p.role === 'mayor' && p.life_state !== 'offline')) {
+          if ((world.mayor.x-position.x)**2 + (world.mayor.y-position.y)**2 <= cap.distance**2 &&
+              !players.some(p => p.kind === 'ai' && p.role === 'mayor' && p.life_state !== 'offline')) {
             actorSprite(dst,world.mayor.x+.5,world.mayor.y+.5,.94,'mayor');
           }
           for (let i=0; i<Math.min(cap.actors,local.length); i++) {
@@ -318,22 +444,60 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           actorVertices = dst.offset / stride;
           gl!.bindBuffer(gl!.ARRAY_BUFFER, actors);
           gl!.bufferSubData(gl!.ARRAY_BUFFER, 0, dynamic.subarray(0,dst.offset));
-          canvas.dataset.retroActors = String(Math.min(cap.actors,local.length));
+          mark('retroActors', Math.min(cap.actors,local.length));
         }
         gl!.uniform3f(eye,position.x+.5,.71,position.y+.5);
         gl!.uniform2f(angle,Math.sin(heading),Math.cos(heading));
         gl!.uniform2f(vertical,...pitchBasis(pitch));
         gl!.clear(gl!.COLOR_BUFFER_BIT | gl!.DEPTH_BUFFER_BIT);
         gl!.uniform1f(actorBatch,0);
-        bind(map); gl!.drawArrays(gl!.TRIANGLES,0,staticVertices);
-        if (actorVertices) {
+        const chunks = nearbyChunks(terrain,position,heading,pitch,cap.distance,w/h);
+        const wanted = new Set(chunks.map(chunk => chunk.key));
+        let draws = 0, vertices = 0, tiles = 0, visibleGates = 0, buildings = 0, items = 0;
+        let built = 0, pending = false;
+        const ax = Math.floor(position.x+.5), az = Math.floor(position.y+.5);
+        // Chunks share the current finite Echo chart's small signed coordinates
+        // (currently -128..255); these integers remain exact in float32.
+        const missing = !terrain.sample(ax,az);
+        if (!missing) for (const chunk of chunks) {
+          let mesh = meshes.get(chunk.key);
+          if (!mesh) {
+            if (built >= UPLOADS_PER_FRAME) { pending = true; continue; }
+            if (meshes.size >= MAX_GPU_CHUNKS) {
+              const stale = [...meshes.keys()].find(key => !wanted.has(key));
+              if (stale === undefined) { pending = true; continue; }
+              invalidate([stale]); evictions++;
+            }
+            const { geometry, ...counts } = buildChunk(terrain,chunk,world,gates,overlays.get(chunk.key) ?? []);
+            const buffer = gl!.createBuffer();
+            if (!buffer) throw Error('Chunk allocation');
+            mesh = {...counts, buffer, count:geometry.length/stride};
+            meshes.set(chunk.key,mesh);
+            gl!.bindBuffer(gl!.ARRAY_BUFFER,buffer);
+            gl!.bufferData(gl!.ARRAY_BUFFER,geometry,gl!.STATIC_DRAW);
+            built++; uploads++; meshBytes += geometry.byteLength;
+          } else {
+            // LRU order only: no reallocation when merely turning or moving.
+            meshes.delete(chunk.key); meshes.set(chunk.key,mesh);
+          }
+          bind(mesh.buffer); gl!.drawArrays(gl!.TRIANGLES,0,mesh.count);
+          draws++; vertices += mesh.count; tiles += mesh.tiles;
+          visibleGates += mesh.visibleGates; buildings += mesh.buildings; items += mesh.items;
+        }
+        if (!missing && actorVertices) {
           gl!.uniform1f(actorBatch,1);
           bind(actors); gl!.drawArrays(gl!.TRIANGLES,0,actorVertices);
+          draws++; vertices += actorVertices;
         }
         const degrees = String(Math.round(pitch * 1800 / Math.PI) / 10);
         if (canvas.dataset.retroPitch !== degrees) canvas.dataset.retroPitch = degrees;
-        canvas.dataset.retroDraws = actorVertices ? '2' : '1';
-        canvas.dataset.retroVertices = String(staticVertices + actorVertices);
+        mark('retroDraws',draws); mark('retroVertices',vertices); mark('retroTiles',tiles);
+        mark('retroMeshes',meshes.size); mark('retroUploads',uploads);
+        mark('retroMeshBytes',meshBytes); mark('retroEvictions',evictions);
+        mark('retroGates',visibleGates); mark('retroBuildings',buildings); mark('retroItems',items);
+        mark('retroTerrain',terrain.sample(ax,az)?.biome ?? (missing ? 'pending' : 'legacy'));
+        mark('retroPending',Number(pending));
+        return { missing, pending };
       },
       destroy() { canvas.removeEventListener('webglcontextlost',onLoss); cleanup(); },
     };

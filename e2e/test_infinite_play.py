@@ -7,8 +7,9 @@ import unittest
 from playwright.sync_api import expect, sync_playwright
 
 from test_life import mobile_account
-from test_multiplayer import EXEC, WORLD, OUT, expect_pos, game, join
+from test_multiplayer import EXEC, WORLD, OUT, expect_pos, game, join, pos
 from test_profiles_ai import AccountClient
+from retro_browser import CHROMIUM, RETRO, WALK, switch
 
 
 def north_route():
@@ -32,7 +33,7 @@ def north_route():
 STEPS = (("ArrowRight", 1, 0), ("ArrowLeft", -1, 0), ("ArrowDown", 0, 1), ("ArrowUp", 0, -1))
 
 
-def reach_collectible(page, terrain, target, region_origin, reach=1):
+def reach_collectible(page, terrain, target, region_origin, reach=1, retro=False):
     board = game(page)
     board.focus()
     start = (int(board.get_attribute('data-x')), int(board.get_attribute('data-y')))
@@ -70,7 +71,7 @@ def reach_collectible(page, terrain, target, region_origin, reach=1):
             _, _, frontier, route = min(frontiers)
             explored.add(frontier)
         for key, point in route:
-            page.keyboard.press(key)
+            page.keyboard.press(WALK[key] if retro else key)
             expect_pos(page, *point)
             page.wait_for_timeout(265)
             start = point
@@ -85,7 +86,7 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
         _, profile = account.register("Průzkumnice severu")
         OUT.mkdir(exist_ok=True, parents=True)
         with sync_playwright() as pw:
-            with pw.chromium.launch(executable_path=EXEC, args=["--disable-dev-shm-usage"]) as browser:
+            with pw.chromium.launch(executable_path=EXEC, args=CHROMIUM) as browser:
                 desktop = browser.new_context(viewport={"width": 1280, "height": 900}, has_touch=True)
                 phone = browser.new_context(viewport={"width": 320, "height": 800}, is_mobile=True,
                                             has_touch=True, device_scale_factor=1)
@@ -129,22 +130,41 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 title = scout.get_by_test_id("civilization-title")
                 expect(title).to_contain_text("· Předměty")
                 assert civ["settlement"]["buildings"] and civ["objects"]
+                switch(scout)
+                view = scout.get_by_test_id(RETRO)
+                expect(view).to_have_attribute('data-retro-terrain',re.compile(r'^(?!legacy|pending)[a-z]+$'))
+                expect(view).to_have_attribute('data-retro-buildings',re.compile(r'^[1-9]'))
                 obj = civ["objects"][0]
-                reach_collectible(scout, terrain, (obj["x"], obj["y"]), (0, -32))
+                reach_collectible(scout, terrain, (obj["x"], obj["y"]), (0, -32),retro=True)
+                x,y = pos(scout)
+                direction = 6 if obj['x']>x else -6 if obj['x']<x else 12 if obj['y']>y else 0
+                for _ in range(abs(direction)):
+                    scout.keyboard.press('ArrowRight' if direction>0 else 'ArrowLeft')
+                scout.keyboard.press('PageDown')
+                expect(view).to_have_attribute('data-retro-pending','0')
+                expect(view).to_have_attribute('data-retro-items',re.compile(r'^[1-9]'))
+                before = int(view.get_attribute('data-retro-items'))
                 title.click()
                 button = panel.locator(f'[data-item-action="{obj["id"]}"]')
                 expect(button).to_be_enabled()
                 button.click()
                 inventory = scout.get_by_test_id("civilization-inventory")
                 expect(inventory).to_contain_text("×1")
+                expect(view).to_have_attribute('data-retro-items',str(before-1))
                 panel.screenshot(path=OUT / "civilization-inventory-desktop.png")
                 inventory.get_by_role("button", name=re.compile("Položit")).click()
                 expect(inventory).to_contain_text("Inventář je prázdný.")
                 expect(button).to_be_enabled()
+                game(scout).focus()
+                for _ in range(abs(direction)):
+                    scout.keyboard.press('ArrowLeft' if direction>0 else 'ArrowRight')
+                scout.keyboard.press('Home')
                 house = next(b for b in civ["settlement"]["buildings"] if b["kind"] == "house")
-                reach_collectible(scout, terrain, (house["x"], house["y"]), (0, -32))
+                reach_collectible(scout, terrain, (house["x"], house["y"]), (0, -32),retro=True)
                 inspect = panel.locator(f'[data-item-action="{house["id"]}"]')
                 expect(inspect).to_be_enabled()
+                expect(view).to_have_attribute('data-retro-buildings',re.compile(r'^[1-9]'))
+                game(scout).screenshot(path=OUT/'open-world-3d-settlement-desktop.png',animations='disabled')
                 inspect.click()
                 expect(scout.get_by_test_id("civilization-building-detail")).to_contain_text("Dům: Obydlí osadníků.")
                 panel.screenshot(path=OUT / "civilization-building-desktop.png")
@@ -155,10 +175,11 @@ class InfiniteBrowserAcceptance(unittest.TestCase):
                 guest.get_by_test_id("overview-zoom-in").tap()
                 expect(atlas).to_have_attribute("data-zoom", "1.5")
                 guest.get_by_test_id("overview-dialog").screenshot(path=OUT / "infinite-atlas-320.png")
-                reach_collectible(scout, terrain, (14, -1), (0, -32), reach=0)
+                reach_collectible(scout, terrain, (14, -1), (0, -32), reach=0,retro=True)
                 expect(scout.get_by_test_id("genesis-hint")).to_have_text(
                     "Návrat · Severní brána: X 14 / Y -1, krok dolů."
                 )
-                scout.keyboard.press("ArrowDown")
+                scout.keyboard.press("KeyS")
                 expect_pos(scout, 14, 1)
                 expect(scout.get_by_test_id("region-location")).to_have_text("Gemma Village")
+                expect(view).to_have_attribute('data-retro-terrain','legacy')

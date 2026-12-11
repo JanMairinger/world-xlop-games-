@@ -463,3 +463,9 @@ html[data-game-mode] { overflow: hidden; overscroll-behavior: none; background: 
 .quest-panel button { min-height: 44px; padding: .27rem .5rem; }
 .quest-panel header button { min-width: 44px; }
 [data-game-mode] .quest-panel { top: calc(var(--mode-upper) + var(--mode-bar)); max-height: 54%; overflow: auto; }
+
+#retro-loading {
+  position: absolute; z-index: 3; left: 50%; top: 57%; transform: translateX(-50%);
+  margin: 0; padding: .35rem .65rem; max-width: 90%; text-align: center;
+  background: #191c2e; border: 1px solid #776485; font-size: .79rem; pointer-events: none;
+}
