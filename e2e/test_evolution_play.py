@@ -7,6 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 from test_genesis import gateway_route
 from test_life import mobile_account
 from test_multiplayer import BASE, EXEC, OUT, expect_pos, game, join
+from retro_browser import CHROMIUM, RETRO, WALK, switch
 from test_profiles_ai import AccountClient
 
 
@@ -16,7 +17,7 @@ class EvolutionBrowserAcceptance(unittest.TestCase):
         _, profile = account.register("Průzkumnice Evolution")
         OUT.mkdir(exist_ok=True, parents=True)
         with sync_playwright() as pw:
-            with pw.chromium.launch(executable_path=EXEC, args=["--disable-dev-shm-usage"]) as browser:
+            with pw.chromium.launch(executable_path=EXEC, args=CHROMIUM) as browser:
                 desktop = browser.new_context(viewport={"width": 1280, "height": 900}, has_touch=True)
                 mobile = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
                                              has_touch=True, device_scale_factor=1)
@@ -27,14 +28,20 @@ class EvolutionBrowserAcceptance(unittest.TestCase):
                 phone.get_by_test_id("open-overview").tap()
                 atlas = phone.get_by_test_id("overview-map")
                 expect(atlas.locator('[data-area="village"]')).to_be_visible()
+                switch(human)
+                view = human.get_by_test_id(RETRO)
+                view.evaluate('c => { c.dataset.fixture="legacy-transition"; }')
                 for key, x, y in (*gateway_route(), *(("ArrowRight", x, 11) for x in range(31, 63))):
-                    human.keyboard.press(key)
+                    human.keyboard.press(WALK[key])
                     expect_pos(human, x, y)
                     human.wait_for_timeout(265)
-                human.keyboard.press("ArrowRight")
+                human.keyboard.press("KeyD")
                 expect_pos(human, 64, 11)
                 expect(game(human)).to_have_attribute("data-gate-markers", re.compile(r"(?:^| )64,11:←(?: |$)"))
-                game(human).screenshot(path=OUT / "return-gate-evolution.png")
+                expect(view).to_have_attribute('data-retro-terrain',re.compile(r'^(?!pending|legacy)[a-z]+$'))
+                expect(view).to_have_attribute('data-fixture','legacy-transition')
+                expect(view).to_have_attribute('data-retro-pending','0')
+                game(human).screenshot(path=OUT / "return-gate-evolution-3d.png")
                 expect(human.get_by_test_id("genesis-hint")).to_have_text(
                     "Návrat · Brána mezi staršími kraji: X 64 / Y 11, krok doleva."
                 )
@@ -52,5 +59,7 @@ class EvolutionBrowserAcceptance(unittest.TestCase):
                 human.screenshot(path=OUT / "evolution-frontier-desktop.png")
                 phone.get_by_test_id("overview-dialog").screenshot(path=OUT / "evolution-atlas-phone.png")
                 game(human).focus()
-                human.keyboard.press("ArrowLeft")
-                expect_pos(human, 62, 11)
+                human.keyboard.press("KeyA")
+                expect_pos(human,62,11)
+                expect(view).to_have_attribute('data-retro-terrain','legacy')
+                expect(view).to_have_attribute('data-fixture','legacy-transition')

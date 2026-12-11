@@ -1,6 +1,6 @@
 import type { Direction } from './game-mode';
-import type { Player, Point, World } from './protocol';
-import { clampPitch, inVillage, relativeDirection, settings, wrapHeading, type Quality } from './retro-model';
+import type { Civilization, Player, Point, Region, World } from './protocol';
+import { clampPitch, relativeDirection, settings, wrapHeading, type Quality } from './retro-model';
 import type { RetroRenderer } from './retro-renderer';
 import { adjacent, cardinalStart, WALK_TRAVEL, walkTravel } from './walk';
 
@@ -8,6 +8,7 @@ const edit = 'input, textarea, select, [contenteditable]:not([contenteditable=fa
 
 export function mountRetro(options: {
   host: HTMLElement;
+  regions: () => Iterable<Region>;
   resumeClassic: (active: boolean) => void;
   stop: () => void;
   feedback: (text: string) => void;
@@ -21,8 +22,10 @@ export function mountRetro(options: {
   const reset = document.querySelector<HTMLButtonElement>('#retro-level')!;
   const compass = document.querySelector<HTMLElement>('#retro-compass')!;
   const crosshair = document.querySelector<HTMLElement>('#retro-crosshair')!;
+  const loading = document.querySelector<HTMLElement>('#retro-loading')!;
   const observer = new ResizeObserver(() => queue());
   let world: World | undefined, players: readonly Player[] = [], self = '', avatar: Player | undefined;
+  let civilization: Civilization | undefined, quest: Point | undefined;
   let following = false, online = false;
   let renderer: RetroRenderer | undefined, pending = false, generation = 0;
   let pointer: number | undefined, lastX = 0, lastY = 0, lockRequested = false;
@@ -34,14 +37,13 @@ export function mountRetro(options: {
 
   qualityControl.value = quality;
 
-  function villageReady() { return online && !following && inVillage(world, avatar); }
+  function ready() { return online && !following && !!world && !!avatar; }
   function ui() {
     for (const button of buttons) {
-      // Keep the experiment visible but disabled outside the slice.
-      button.disabled = pending || !(renderer || villageReady());
+      button.disabled = pending || !(renderer || ready());
       button.setAttribute('aria-pressed', String(!!renderer));
       const label = renderer ? '2D Classic' : '3D Adventure (experimentální)';
-      button.title = villageReady() || renderer ? label : '3D je dostupné jen v Gemma Village při pohledu za svou postavu.';
+      button.title = ready() || renderer ? label : '3D je dostupné při pohledu za svou postavu.';
       button.setAttribute('aria-label', label);
       button.textContent = button.dataset.retroToggle === 'hud' ? (renderer ? '2D' : '3D') : label;
       button.hidden = !online && !renderer;
@@ -56,12 +58,12 @@ export function mountRetro(options: {
   }
 
   function queue() {
-    if (renderer && !raf && !document.hidden) raf = requestAnimationFrame(frame);
+    if (renderer && online && !raf && !document.hidden) raf = requestAnimationFrame(frame);
   }
 
   function frame(now: number) {
     raf = 0;
-    if (!renderer || !target || document.hidden) return;
+    if (!renderer || !online || !target || document.hidden) return;
     if (now - frameTime < 1000 / settings[quality].fps - 1) { queue(); return; }
     frameTime = now;
     const t = previous ? Math.min(1, Math.max(0, (now - travelStart) / travelDuration)) : 1;
@@ -69,7 +71,9 @@ export function mountRetro(options: {
       position = { x: previous.x + (target.x-previous.x)*t, y: previous.y + (target.y-previous.y)*t };
     } else { position = target; previous = undefined; }
     try {
-      renderer.render(position, heading, pitch, players, self, quality);
+      const frame = renderer.render(position, heading, pitch, players, self, quality);
+      loading.hidden = !online || !frame?.missing;
+      if (frame?.pending) queue();
       const cardinal = ['S', 'V', 'J', 'Z'][Math.round(heading * 2 / Math.PI) % 4];
       if (cardinal !== lastCompass) {
         compass.textContent = cardinal;
@@ -107,6 +111,7 @@ export function mountRetro(options: {
     converted?.destroy();
     previous = target = position = undefined;
     delete root.dataset.retroView;
+    loading.hidden = true;
     if (converted) options.resumeClassic(true);
     ui();
     if (focus) options.host.focus({ preventScroll: true });
@@ -168,17 +173,19 @@ export function mountRetro(options: {
 
   async function toggle() {
     if (renderer) { abort(''); return; }
-    if (pending || !villageReady() || !world || !avatar) return;
+    if (pending || !ready() || !world || !avatar) return;
     const map = world, current = ++generation;
     options.stop();
     pending = true;
     ui();
     try {
       const module = await import('./retro-renderer');
-      if (generation !== current || world !== map || !villageReady() || !avatar) return;
+      if (generation !== current || world !== map || !ready() || !avatar) return;
       const view = module.makeRetroRenderer(options.host, map, () =>
         abort('3D ztratilo přístup ke grafice. Pokračuješ ve 2D.'));
       renderer = view;
+      for (const region of options.regions()) view.setRegion(region);
+      view.setOverlays(civilization, quest);
       heading = pitch = 0; frameTime = travelStart = -Infinity;
       position = target = { x: avatar.x, y: avatar.y };
       root.dataset.retroView = 'true';
@@ -247,12 +254,15 @@ export function mountRetro(options: {
       if (world !== next) { abort('', false); world = next; }
       ui();
     },
+    setRegion(region: Region) { renderer?.setRegion(region); queue(); },
+    removeRegion(id: string) { renderer?.removeRegion(id); queue(); },
+    clearRegions() { renderer?.clearRegions(); queue(); },
+    setCivilization(next?: Civilization) { civilization = next; renderer?.setOverlays(civilization,quest); queue(); },
+    setQuest(next?: Point) { quest = next; renderer?.setOverlays(civilization,quest); queue(); },
     setPlayers(next: readonly Player[], id: string) {
       players = next; self = id;
       avatar = players.find(p => p.id === self);
-      if ((pending || renderer) && !inVillage(world, avatar)) {
-        abort('Za branou zatím pokračuješ ve 2D na stejné pozici.');
-      } else if (renderer && avatar && (avatar.x !== target?.x || avatar.y !== target?.y)) {
+      if (renderer && avatar && (avatar.x !== target?.x || avatar.y !== target?.y)) {
         previous = target && position && adjacent(target, avatar) ? cardinalStart(position, target, avatar) : undefined;
         target = { x: avatar.x, y: avatar.y };
         const now = performance.now();
@@ -264,7 +274,8 @@ export function mountRetro(options: {
     status(next: string) {
       online = next === 'online';
       if (next === 'offline') abort('', false);
-      else if (!online) { unlock(); stopLook(); }
+      else if (!online) { unlock(); stopLook(); cancelFrame(); renderer?.clearRegions(); loading.hidden = true; }
+      else queue();
       ui();
     },
     follow(id: string) {

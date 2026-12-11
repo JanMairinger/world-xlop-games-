@@ -97,7 +97,7 @@ const gameMode = mountGameMode({
 });
 const retroFeedback = node('#retro-feedback');
 const retro = mountRetro({
-  host: gameCanvas, stop: stopMoving, action: modeAction,
+  host: gameCanvas, regions: () => regions.values(), stop: stopMoving, action: modeAction,
   resumeClassic: active => board?.visible(active),
   blocksLook: () => gameMode.blocksMove(),
   feedback(text) {
@@ -112,7 +112,7 @@ const civilizationPanel = node<HTMLElement>('[data-testid=civilization-panel]');
 const pickups = node('[data-testid=civilization-objects]');
 const buildings = node('[data-testid=civilization-building-list]');
 
-const explorer = mountExplorer(send, p => board?.setQuest(p),
+const explorer = mountExplorer(send, p => { board?.setQuest(p); retro.setQuest(p); },
   () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
 
 function nearbyAction() {
@@ -263,12 +263,17 @@ function rememberRegion(region: Region) {
   }
   // 0.4.0 fits comfortably; bound client memory even if a future server sends more.
   if (!regions.has(region.id) && regions.size >= 24) {
-    const oldest = regions.keys().next().value;
-    if (oldest !== undefined) { regions.delete(oldest); board?.removeRegion(oldest); }
+    // The legacy Genesis packets are sent once per connection, whereas
+    // chunked terrain is resent after leaving/re-entering its local window.
+    const oldest = [...regions.values()].find(r => r.regionId)?.id ?? regions.keys().next().value;
+    if (oldest !== undefined) {
+      regions.delete(oldest); board?.removeRegion(oldest); retro.removeRegion(oldest);
+    }
   }
   regions.delete(region.id);
   regions.set(region.id, region);
   board?.setRegion(region);
+  retro.setRegion(region);
   if (!region.regionId) refreshAtlas();
   updateRegionUI();
 }
@@ -444,7 +449,7 @@ function cancelReconnect() {
 
 function leaveSession(preserveName = true) {
   explorer.reset();
-  imagination.close(); civilization.reset();
+  imagination.close(); civilization.reset(); retro.setCivilization();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
   releaseSocket();
@@ -538,7 +543,9 @@ function connect() {
         guest = { nickname: packet.players.find(p => p.id === self)?.nickname ?? guest.nickname, token: packet.resumeToken };
         persistGuest();
       }
-      civilization.reset(); board?.setCivilization(undefined);
+      civilization.reset(); board?.setCivilization(undefined); retro.setCivilization();
+      for (const id of regions.keys()) board?.removeRegion(id);
+      regions.clear(); retro.clearRegions();
       const previousMap = map;
       map = packet.world;
       worldOverview = []; atlas.setWorld(map);
@@ -548,7 +555,6 @@ function connect() {
           JSON.stringify(previousMap.gateways) !== JSON.stringify(map.gateways)) {
         retro.setWorld(map);
         board?.destroy();
-        regions.clear();
         gameCanvas.setAttribute('aria-label', map.genesis ? 'Mapa světa: Gemma Village a okolí' : 'Mapa Gemma Village');
         board = makeBoard(gameCanvas, map, lore);
       }
@@ -567,7 +573,7 @@ function connect() {
     } else if (packet.type === 'civilization_building') {
       if (state === 'online') civilization.showBuilding(packet);
     } else if (packet.type === 'civilization') {
-      if (state === 'online') { civilization.apply(packet); board?.setCivilization(packet); }
+      if (state === 'online') { civilization.apply(packet); board?.setCivilization(packet); retro.setCivilization(packet); }
     } else if (packet.type === 'overview') {
       if (state === 'online' && map?.evolution) { worldOverview = packet.regions; refreshAtlas(); }
     } else if (packet.type === 'players') {

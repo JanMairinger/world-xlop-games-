@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## Připravované: Echo ve 3D
+
+- Volitelné 3D pokračuje přes brány do všech dosažitelných oblastí. Vykresluje místní biomy, osady, předměty i postavy ze stejného stavu jako 2D. [Ovládání, měření a návrat](docs/OPEN-WORLD-3D.md).
+
 ## Připravované: vertikální rozhlížení ve 3D
 
 - Myš i pravá část dotykové obrazovky umožňují pohled nahoru a dolů i při chůzi. Pohled srovná tlačítko v nabídce **Více** nebo klávesa **Home**. [Ovládání a testy](docs/RETRO-3D-PITCH.md).

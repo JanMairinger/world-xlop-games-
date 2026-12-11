@@ -1,5 +1,4 @@
 import type { Direction } from './game-mode';
-import type { Point, World } from './protocol';
 
 const ring = ['up', 'right', 'down', 'left'] as const;
 export const TAU = Math.PI * 2;
@@ -29,12 +28,6 @@ export function wrapHeading(angle: number) {
 export function relativeDirection(input: Direction, heading: number): Direction {
   const facing = Math.round(wrapHeading(heading) / (Math.PI / 2));
   return ring[(ring.indexOf(input) + facing) % 4];
-}
-
-export function inVillage(world: World | undefined, point: Point | undefined): boolean {
-  return !!(point && world && world.id === 'gemma-village' && world.width === 30 && world.height === 20 &&
-    Number.isInteger(point.x) && Number.isInteger(point.y) &&
-    point.x >= 0 && point.x < world.width && point.y >= 0 && point.y < world.height);
 }
 
 export type Quality = 'low' | 'normal';

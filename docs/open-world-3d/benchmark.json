@@ -1,0 +1,240 @@
+[
+  {
+    "build": "baseline",
+    "quality": "mobile Low",
+    "scene": "Gemma Village",
+    "frames": 213,
+    "elapsed_s": 7.12,
+    "median_active_frame_ms": 33.3,
+    "p95_active_frame_ms": 35.3,
+    "p95_all_frame_ms": 35.3,
+    "max_frame_ms": 91.9,
+    "webgl_draws_per_frame": 2.0,
+    "static_uploads_during_route": 0,
+    "task_s": 0.364,
+    "heap_mib": 6.09,
+    "moves": 24,
+    "actor": [
+      14,
+      14
+    ],
+    "api_cpu_s": 0.07,
+    "api_rss_mib": 50.8,
+    "canvas": {
+      "size": [
+        640,
+        296
+      ],
+      "testid": "retro-canvas",
+      "retroActors": "0",
+      "retroPitch": "0",
+      "retroDraws": "2",
+      "retroVertices": "7938"
+    }
+  },
+  {
+    "build": "candidate",
+    "quality": "mobile Low",
+    "scene": "Gemma Village",
+    "frames": 214,
+    "elapsed_s": 7.14,
+    "median_active_frame_ms": 33.3,
+    "p95_active_frame_ms": 35.4,
+    "p95_all_frame_ms": 35.4,
+    "max_frame_ms": 44.7,
+    "webgl_draws_per_frame": 8.63,
+    "static_uploads_during_route": 0,
+    "task_s": 0.34,
+    "heap_mib": 7.55,
+    "moves": 24,
+    "actor": [
+      14,
+      14
+    ],
+    "api_cpu_s": 0.09,
+    "api_rss_mib": 51.3,
+    "canvas": {
+      "size": [
+        640,
+        296
+      ],
+      "testid": "retro-canvas",
+      "retroActors": "0",
+      "retroPitch": "0",
+      "retroDraws": "10",
+      "retroVertices": "6432",
+      "retroTiles": "512",
+      "retroMeshes": "9",
+      "retroUploads": "9",
+      "retroMeshBytes": "154224",
+      "retroEvictions": "0",
+      "retroGates": "3",
+      "retroBuildings": "0",
+      "retroItems": "0",
+      "retroTerrain": "legacy",
+      "retroPending": "0"
+    }
+  },
+  {
+    "build": "candidate",
+    "quality": "mobile Low",
+    "scene": "signed north",
+    "frames": 216,
+    "elapsed_s": 7.2,
+    "median_active_frame_ms": 33.3,
+    "p95_active_frame_ms": 35.3,
+    "p95_all_frame_ms": 35.3,
+    "max_frame_ms": 47.3,
+    "webgl_draws_per_frame": 6.0,
+    "static_uploads_during_route": 0,
+    "task_s": 0.339,
+    "heap_mib": 6.75,
+    "moves": 24,
+    "actor": [
+      14,
+      -1
+    ],
+    "api_cpu_s": 0.08,
+    "api_rss_mib": 51.3,
+    "canvas": {
+      "size": [
+        640,
+        296
+      ],
+      "testid": "retro-canvas",
+      "retroActors": "0",
+      "retroPitch": "0",
+      "retroDraws": "6",
+      "retroVertices": "4074",
+      "retroTiles": "320",
+      "retroMeshes": "10",
+      "retroUploads": "14",
+      "retroMeshBytes": "168768",
+      "retroEvictions": "0",
+      "retroGates": "2",
+      "retroBuildings": "0",
+      "retroItems": "0",
+      "retroTerrain": "mystic",
+      "retroPending": "0"
+    }
+  },
+  {
+    "build": "baseline",
+    "quality": "desktop Normal",
+    "scene": "Gemma Village",
+    "frames": 411,
+    "elapsed_s": 7.35,
+    "median_active_frame_ms": 16.7,
+    "p95_active_frame_ms": 26.8,
+    "p95_all_frame_ms": 26.8,
+    "max_frame_ms": 64.2,
+    "webgl_draws_per_frame": 2.0,
+    "static_uploads_during_route": 0,
+    "task_s": 0.378,
+    "heap_mib": 6.46,
+    "moves": 24,
+    "actor": [
+      14,
+      14
+    ],
+    "api_cpu_s": 0.07,
+    "api_rss_mib": 51.4,
+    "canvas": {
+      "size": [
+        960,
+        540
+      ],
+      "testid": "retro-canvas",
+      "retroActors": "0",
+      "retroPitch": "0",
+      "retroDraws": "2",
+      "retroVertices": "7938"
+    }
+  },
+  {
+    "build": "candidate",
+    "quality": "desktop Normal",
+    "scene": "Gemma Village",
+    "frames": 421,
+    "elapsed_s": 7.4,
+    "median_active_frame_ms": 16.7,
+    "p95_active_frame_ms": 17.9,
+    "p95_all_frame_ms": 17.9,
+    "max_frame_ms": 82.8,
+    "webgl_draws_per_frame": 8.24,
+    "static_uploads_during_route": 0,
+    "task_s": 0.737,
+    "heap_mib": 7.33,
+    "moves": 24,
+    "actor": [
+      14,
+      14
+    ],
+    "api_cpu_s": 0.07,
+    "api_rss_mib": 51.4,
+    "canvas": {
+      "size": [
+        960,
+        540
+      ],
+      "testid": "retro-canvas",
+      "retroActors": "0",
+      "retroPitch": "0",
+      "retroDraws": "9",
+      "retroVertices": "5706",
+      "retroTiles": "464",
+      "retroMeshes": "8",
+      "retroUploads": "8",
+      "retroMeshBytes": "136800",
+      "retroEvictions": "0",
+      "retroGates": "2",
+      "retroBuildings": "0",
+      "retroItems": "0",
+      "retroTerrain": "legacy",
+      "retroPending": "0"
+    }
+  },
+  {
+    "build": "candidate",
+    "quality": "desktop Normal",
+    "scene": "signed north",
+    "frames": 347,
+    "elapsed_s": 7.42,
+    "median_active_frame_ms": 18.65,
+    "p95_active_frame_ms": 37.9,
+    "p95_all_frame_ms": 37.9,
+    "max_frame_ms": 71.1,
+    "webgl_draws_per_frame": 6.0,
+    "static_uploads_during_route": 0,
+    "task_s": 0.403,
+    "heap_mib": 6.73,
+    "moves": 24,
+    "actor": [
+      14,
+      -1
+    ],
+    "api_cpu_s": 0.08,
+    "api_rss_mib": 51.5,
+    "canvas": {
+      "size": [
+        960,
+        540
+      ],
+      "testid": "retro-canvas",
+      "retroActors": "0",
+      "retroPitch": "0",
+      "retroDraws": "6",
+      "retroVertices": "4074",
+      "retroTiles": "320",
+      "retroMeshes": "9",
+      "retroUploads": "15",
+      "retroMeshBytes": "151344",
+      "retroEvictions": "0",
+      "retroGates": "2",
+      "retroBuildings": "0",
+      "retroItems": "0",
+      "retroTerrain": "mystic",
+      "retroPending": "0"
+    }
+  }
+]
