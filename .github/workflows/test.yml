@@ -224,6 +224,11 @@ jobs:
           ref: c81dc1ba19c80ac1e3dc3b90ccc6734e130becb7
           path: .baseline-050
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 228c66ccb9aa93b47a6470e1f4c94954e7501fdd
+          path: .baseline-planet
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -287,6 +292,8 @@ jobs:
           old up --build --detach --no-deps --wait api web
           PYTHONPATH=.baseline-050/backend python e2e/upgrade_060.py rollback .env.upgrade-state
           test "$ORIGINAL" = "$(snapshot xlop_world)"
+      - name: Upgrade and restore the integrated signed Echo world without changing its records
+        run: bash e2e/planet_compose.sh .baseline-planet
       - name: Remove disposable upgrade project
         if: always()
         run: |

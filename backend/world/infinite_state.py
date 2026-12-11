@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from .evolution import SIMILARITY_THRESHOLD
 from .evolution_state import MODEL_TIMEOUT, Provider
 from .genesis_state import _label
+from .planet import contains
 
 VERSION = 3
 DEFAULT_REGION_CAP = 32
@@ -269,7 +270,7 @@ class InfiniteState:
     async def move_position(self, player_id, kind, x, y):
         """Persist a signed tile or atomically exit to a server-validated old tile."""
         actor = self._actor_id(player_id, kind)
-        if actor is None or type(x) is not int or type(y) is not int:
+        if actor is None or not contains(x, y):
             return False
         region = self.engine.region_at(x, y)
         if region is None and not (0 <= x < 128 and 0 <= y < 64):

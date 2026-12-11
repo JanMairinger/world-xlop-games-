@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .planet import PlanetDNA, contains
+
 WALKABLE = frozenset(".=")
 # Source centers are known walkable on the pinned legacy maps. The gap is
 # intentional: no legacy tile, region boundary or saved coordinate is moved.
@@ -33,12 +35,15 @@ class WorldMap:
     genesis: Any = None
     evolution: Any = None
     infinite: Any = None
+    planet: PlanetDNA | None = None
 
     @property
     def id(self) -> str:
         return self.data["id"]
 
     def passable(self, x: int, y: int) -> bool:
+        if self.planet is not None and not contains(x, y):
+            return False
         if self.infinite is not None and not core_coordinate(x, y):
             return self.infinite.passable(x, y)
         if 0 <= x < self.width and 0 <= y < self.height:
@@ -57,7 +62,15 @@ class WorldMap:
             raise ValueError("Infinite Genesis requires preserved Evolution")
         return replace(self, infinite=engine)
 
+    def with_planet(self, planet: PlanetDNA):
+        return replace(self, planet=planet)
+
     def target(self, x, y, dx, dy, *, evolve=True, infinite=False):
+        if self.planet is not None and (
+            not contains(x, y) or type(dx) is not int or type(dy) is not int
+            or abs(dx) + abs(dy) != 1 or not contains(x + dx, y + dy)
+        ):
+            return x, y
         # The immutable 0.4 boundary tile at x=63 is not redrawn or walked on.
         # The gateway is an explicit reversible edge in the movement graph.
         if self.evolution is not None and evolve and y == 11 and dy == 0:
