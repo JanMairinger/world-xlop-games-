@@ -4,6 +4,7 @@ import shlex
 import subprocess
 import time
 import unittest
+from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 from websockets.sync.client import connect
@@ -97,15 +98,17 @@ class MindAcceptance(unittest.TestCase):
         restart = os.getenv("XLOP_E2E_RESTART")
         if restart:
             subprocess.run(shlex.split(restart), check=True, timeout=90)
-            for _ in range(80):
+            for _ in range(100):
                 try:
-                    quiet = mind(owner)
-                    break
-                except (AssertionError, OSError):
-                    time.sleep(.25)
+                    with urlopen(f"{BASE}/health", timeout=1) as response:
+                        if response.status == 200:
+                            break
+                except OSError:
+                    pass  # Nginx can return HTML 502 while the API starts.
+                time.sleep(.25)
             else:
                 self.fail("Test API never became ready after restart")
-            self.assertEqual(quiet, paused)
+            self.assertEqual(mind(owner), paused)
             after = owner.success("GET", "/auth/me")["profile"]
             self.assertEqual(after, profile)
             companion = owner.success("GET", "/companion")["companion"]
