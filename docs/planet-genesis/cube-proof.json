@@ -1,0 +1,36 @@
+{
+  "runtime": "3.12.16",
+  "miniature": {
+    "edge": 8,
+    "route": [
+      "px",
+      "py",
+      "nx",
+      "ny"
+    ],
+    "steps": 32,
+    "closed": true
+  },
+  "echo": {
+    "face_side": 480000,
+    "equator_intervals": 1920000,
+    "logical_cells": 1382400000000,
+    "sample_n": 49,
+    "edge_m_min_max": [
+      0.176777,
+      0.25
+    ],
+    "area_m2_min_max": [
+      0.044194,
+      0.0625
+    ]
+  },
+  "benchmark": {
+    "steps": 100000,
+    "µs_per_step": 1.27,
+    "tracked_transient_bytes": 408,
+    "last": "cube-v1/py/99998/240000",
+    "tiles_generated": 0,
+    "disk_writes": 0
+  }
+}

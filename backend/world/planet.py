@@ -6,8 +6,6 @@ not latitude/longitude. No wrapping, allocation, or model call occurs here.
 from dataclasses import dataclass
 from math import pi
 
-from psycopg import sql
-
 VERSION = 1
 NAME = "Echo"
 CIRCUMFERENCE_M = 480_000
@@ -53,6 +51,8 @@ class PlanetDNA:
 
 async def _check_rows(conn, table, world, chart, *, nullable=False):
     """Fixed internal identifiers only. Probe for one failure; never collect coordinates."""
+    from psycopg import sql
+
     predicate = sql.SQL("(x >= %s AND x < %s AND y >= %s AND y < %s) IS NOT TRUE")
     if nullable:
         predicate += sql.SQL(" AND (x IS NOT NULL OR y IS NOT NULL)")
