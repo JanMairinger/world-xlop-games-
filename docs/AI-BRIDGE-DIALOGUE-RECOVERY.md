@@ -19,7 +19,7 @@ Změna je pouze v AI Bridge. Po schválení aktualizuj spouštěný skript, u sk
 ## Ověření
 
 - [Deterministické testy mostu](../bridge/tests/test_dialogue_recovery.py) pokrývají číselné i slovní smyčky, potvrzení, zachování kontextu, izolaci, timeout a zrušení. Obě provider větve ověřeny; llama.cpp simulovaným API, nikoli skutečnou inferencí.
-- [Test CLI s reálným světem a PostgreSQL](../e2e/test_dialogue_recovery.py) ověřuje, že původní záznamy zůstávají nezměněné a druhý účet nedostává historii prvního. HTTP odpovědi modelu jsou v tomto testu simulované.
+- [Test CLI s reálným světem a PostgreSQL](../e2e/dialogue_recovery.py) ověřuje, že původní záznamy zůstávají nezměněné a druhý účet nedostává historii prvního. HTTP odpovědi modelu jsou v tomto testu simulované.
 - Samostatný skutečný model: Ollama 0.40.14, Gemma 3 1B (gemma3:1b), CPU bez GPU. Syntetická data, seed 42 jen v testu. Před opravou na „Popiš noční oblohu nad Echo.“ model vrátil „... 365.“ (15 výstupních tokenů). S opravou prvních 15 tokenů dalo totéž, druhých 30 dalo „Noční obloha je plná stříbrných mraků a jemných světel.“ (~4,1 s na zahřátém testovacím stroji; samostatný studený běh 11,0 s; neměří výkon HP). Korektnost všech odpovědí malého modelu to nezaručuje.
 
     python bridge/smoke_dialogue_recovery.py --model-url http://127.0.0.1:11434 --model gemma3:1b
