@@ -7,20 +7,48 @@ import subprocess
 import unittest
 
 from playwright.sync_api import expect, sync_playwright
-from retro_browser import CHROMIUM, RETRO, switch, walk
+from retro_browser import CHROMIUM, DENY_LOCK, RETRO, switch, walk
 from test_dream_play import BASE, BLUEPRINT, DENY_FULLSCREEN, EXEC, OUT, RESTART, Game, health, path, point
 from test_game_mode import click_mode
 from test_multiplayer import expect_pos, pos, self_id
 
 
+# Emulate the pre-combat client by suppressing only feature negotiation on
+# this one page. Everything else uses the real browser, account and sockets.
+LEGACY_COMBAT_CLIENT = """(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+        if (typeof data === 'string') {
+            try { if (JSON.parse(data)?.type === 'dream_combat_enable') return; }
+            catch {}
+        }
+        return send.call(this, data);
+    };
+})();"""
+
+
+def reconnect(game):
+    game.page = game.context.new_page()
+    game.page.add_init_script(DENY_LOCK)
+    game.page.add_init_script(DENY_FULLSCREEN)
+    game.page.on("websocket",game.watch)
+    count = len(game.packets)
+    game.page.goto(BASE,wait_until="domcontentloaded")
+    if game.button("connection").get_attribute("data-state") == "offline":
+        game.button("open-profile").click()
+        game.button("profile-enter").click()
+    game.ready()
+    return count
+
+
 @unittest.skipUnless(os.environ.get("XLOP_E2E_COMBAT")=="1","requires opt-in combat in a disposable Dream world")
 class CastleCombatAcceptance(unittest.TestCase):
-    def test_mobile_sword_ten_zombies_and_private_treasure_survive_restart(self):
+    def test_completed_profile_mobile_combat_and_private_treasure_survive_restart(self):
         from world.dream_land import compile_land
         OUT.mkdir(exist_ok=True,parents=True)
         self.assertTrue(RESTART,"set XLOP_E2E_RESTART for durable restart verification")
         with sync_playwright() as pw,pw.chromium.launch(executable_path=EXEC,args=CHROMIUM) as browser:
-            a=Game(browser,"Strážce pokladu",mobile=True)
+            a=Game(browser,"Strážce pokladu",mobile=True,init_script=LEGACY_COMBAT_CLIENT)
             b=Game(browser,"Poutník vně boje")
             a.page.bring_to_front()
             p=a.enter()
@@ -38,7 +66,29 @@ class CastleCombatAcceptance(unittest.TestCase):
             a.dialog()
             self.assertTrue(a.solve(BLUEPRINT["order"])["open"])
             a.close()
+            # Produce a genuine already-completed save on the old client.
+            # Do not backfill progress via test SQL or repeat it after rejoin.
+            finale=point(a.packet()["finale"])
+            walk(a.page,path(land,pos(a.page),finale,closed=False),relative=False)
+            a.dialog()
+            completed=a.exchange(a.button("dream-primary").click)
+            self.assertTrue(completed["open"] and completed["done"] and completed["resolved"])
+            self.assertEqual(completed["message"],BLUEPRINT["ending"])
+            clues=completed["clues"]
+            self.assertEqual({q["id"] for q in clues},set(BLUEPRINT["order"]))
+            a.close()
+            walk(a.page,path(land,pos(a.page),(gx,gy+1),closed=False),relative=False)
+            self.assertIn("dream_finish",{q["type"] for q in a.outgoing})
+            self.assertFalse(any(q["type"]=="dream_combat_enable" for q in a.outgoing))
             self.assertFalse(any(q["type"]=="dream_combat" for q in a.packets))
+            a.page.close()
+            original_actions=len(a.outgoing)
+            count=reconnect(a)
+            expect_pos(a.page,gx,gy+1)
+            restored=next(q for q in reversed(a.packets[count:]) if q["type"]=="dream")
+            self.assertTrue(restored["open"] and restored["done"] and restored["resolved"])
+            self.assertEqual(restored["clues"],clues)
+            self.assertFalse(any(q["type"]=="dream_combat" for q in a.packets[count:]))
             click_mode(a.page)
             switch(a.page,hud=True)
             walk(a.page,path(land,pos(a.page),(gx,gy-1),closed=False))
@@ -111,28 +161,26 @@ class CastleCombatAcceptance(unittest.TestCase):
             claimed=exchange(swing,{"claim"})
             self.assertEqual((claimed["phase"],claimed["kills"]),("claimed",10))
             a.page.screenshot(path=OUT/"combat-mobile-reward.png",animations="disabled")
-            self.assertTrue(a.packet()["open"])
-            self.assertEqual(len(a.packet()["clues"]),3)
+            self.assertTrue(a.packet()["open"] and a.packet()["done"] and a.packet()["resolved"])
+            self.assertEqual(a.packet()["clues"],clues)
+            after_rejoin={q["type"] for q in a.outgoing[original_actions:]}
+            self.assertIn("dream_combat_enable",after_rejoin)
+            self.assertFalse(after_rejoin & {"dream_inspect","dream_solve","dream_finish"})
 
             last=pos(a.page)
             a.page.close()
             b.context.close()
             subprocess.run(shlex.split(RESTART),check=True,timeout=90)
             health()
-            a.page=a.context.new_page()
-            a.page.add_init_script(DENY_FULLSCREEN)
-            a.page.on("websocket",a.watch)
-            count=len(a.packets)
-            a.page.goto(BASE,wait_until="domcontentloaded")
-            if a.button("connection").get_attribute("data-state")=="offline":
-                a.button("open-profile").click()
-                a.button("profile-enter").click()
-            a.ready()
+            count=reconnect(a)
             expect_pos(a.page,*last)
             expect(a.button("combat-hud")).to_have_attribute("data-phase","claimed")
             after=next(q for q in a.packets[count:] if q["type"]=="dream_combat")
             self.assertEqual((after["phase"],after["kills"],after["enemies"]),("claimed",10,[]))
-            self.assertTrue(a.packet()["open"])
+            restored=next(q for q in reversed(a.packets[count:]) if q["type"]=="dream")
+            self.assertTrue(restored["open"] and restored["done"] and restored["resolved"])
+            self.assertEqual(restored["clues"],clues)
             self.assertEqual(self_id(a.page),a.actor)
             print(json.dumps({"strikes":strikes,"fight_steps":move_frames,
-                              "kills":10,"private":True,"reward_after_restart":True}),flush=True)
+                              "kills":10,"private":True,"legacy_story_after_restart":True,
+                              "legacy_clues_after_restart":3,"reward_after_restart":True}),flush=True)

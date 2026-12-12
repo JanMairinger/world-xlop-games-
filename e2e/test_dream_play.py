@@ -41,7 +41,7 @@ def path(land, start, end, *, closed=True):
 
 
 class Game:
-    def __init__(self, browser, name, *, mobile=False):
+    def __init__(self, browser, name, *, mobile=False, init_script=None):
         self.packets, self.sockets, self.outgoing = [], [], []
         self.account = AccountClient()
         _, profile = self.account.register(name)
@@ -54,6 +54,7 @@ class Game:
         self.page = self.context.new_page()
         self.page.add_init_script(DENY_LOCK)
         if mobile: self.page.add_init_script(DENY_FULLSCREEN)
+        if init_script: self.page.add_init_script(init_script)
         self.page.add_init_script("""(() => {
             const metrics = window.dreamFixtureMetrics = {meshes:0,props:0,walls:0,draws:0,bytes:0};
             const read = () => {

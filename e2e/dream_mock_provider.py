@@ -2,6 +2,9 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
+import time
+from urllib.request import urlopen
 
 BLUEPRINT = {
     "title": "Hrad stříbrného přílivu",
@@ -28,7 +31,19 @@ BLUEPRINT = {
 }
 
 
+READY = b"xlop-dream-fixture-ready"
+
+
 class MockOllama(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/healthz":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(READY)))
+        self.end_headers()
+        self.wfile.write(READY)
+
     def do_POST(self):
         try:
             assert self.path == "/api/generate"
@@ -58,12 +73,38 @@ class MockOllama(BaseHTTPRequestHandler):
         pass
 
 
+def wait_ready(port, pid, timeout=15):
+    """Wait for this fixture to serve HTTP; never issue a model request."""
+    deadline = time.monotonic() + timeout
+    last = "no health response"
+    while (remaining := deadline-time.monotonic()) > 0:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            raise SystemExit(f"mock-ollama: process {pid} exited before readiness ({last})") from None
+        try:
+            with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=min(.4, remaining)) as response:
+                if response.status == 200 and response.read(len(READY)+1) == READY:
+                    print(f"mock-ollama: readiness confirmed on loopback:{port}", flush=True)
+                    return
+            last = "unexpected health response"
+        except OSError as exc:
+            last = str(exc)
+        time.sleep(min(.10,max(0,deadline-time.monotonic())))
+    raise SystemExit(f"mock-ollama: not ready on loopback:{port} after {timeout:g}s ({last})")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=19050)
+    parser.add_argument("--wait-ready", type=int, metavar="PID", help="Wait for the fixture process and HTTP readiness.")
     parser.add_argument("--json", action="store_true", help="Print operator-supplied fixture instead of listening.")
     args = parser.parse_args()
-    if args.json:
+    if args.wait_ready is not None:
+        if args.wait_ready <= 1:
+            parser.error("--wait-ready requires a child process PID")
+        wait_ready(args.port,args.wait_ready)
+    elif args.json:
         print(json.dumps(BLUEPRINT, ensure_ascii=False))
     else:
         with HTTPServer(("127.0.0.1", args.port), MockOllama) as httpd:
