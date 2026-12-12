@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## Připravované: modulární hrad ve 3D
+
+- Snění dostalo výškový terén, vysoké hradby, výrazné věže, průchozí nádvoří a hlavní síň. [Architektura, ověření a návrat](docs/DREAM-CASTLE-3D.md).
+
 ## Připravované: Dream Engine A1
 
 - Volitelný fantasy hrad vzniká z validovaného autorského návrhu. Tři svědci, soukromé nápovědy, skutečná brána a trvalý výsledek. [Omezení a bezpečný test](docs/DREAM-ENGINE.md).

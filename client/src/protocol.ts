@@ -19,7 +19,7 @@ export type OverviewRegion = Point & GenesisBounds & {
   id: string; name?: string; biome?: Biome; version?: number; discovered: true;
 };
 export type Region = Point & GenesisBounds & {
-  id: string; tiles: string[]; name?: string; suggestedName?: string; discovered?: boolean; regionId?: string; biome?: Biome; landmark?: TerrainLandmark; version?: number;
+  id: string; tiles: string[]; heights?: string[]; name?: string; suggestedName?: string; discovered?: boolean; regionId?: string; biome?: Biome; landmark?: TerrainLandmark; version?: number;
 };
 export type World = {
   id: string; name: string; tileSize: number; width: number; height: number;
@@ -46,10 +46,13 @@ export type DreamSiteId = typeof dreamSiteIds[number];
 export type DreamActorKind = 'ghost' | 'fairy' | 'animal';
 export type DreamSite = Point & { id: DreamSiteId; name: string; kind: 'grove' | 'cave' | 'chapel' | 'courtyard';
   actor: { name: string; kind: DreamActorKind } };
+export const castleStyles = ['citadel', 'spire', 'bastion'] as const;
+export type CastleStyle = typeof castleStyles[number];
+export type DreamCastle = { version: 1; style: CastleStyle };
 export type DreamClue = { id: DreamSiteId; rune: string; line: string };
 export type DreamState = { type: 'dream'; title: string; legend: [string, string, string]; portal: Point;
   open: boolean; done: boolean; resolved?: boolean; clues: DreamClue[]; message?: string } &
-  ({ inside: false; area?: never; exit?: never; sites?: never; door?: never; finale?: never } | { inside: true; area: Point & GenesisBounds; exit: Point;
+  ({ inside: false; area?: never; castle?: never; exit?: never; sites?: never; door?: never; finale?: never } | { inside: true; area: Point & GenesisBounds; castle?: DreamCastle; exit: Point;
     sites: [DreamSite, DreamSite, DreamSite]; door: Point & { name: string }; finale: Point });
 export type QuestStage = 0 | 1 | 2 | 3;
 export type Response =
@@ -106,6 +109,9 @@ const overviewValid = (r: OverviewRegion): r is OverviewRegion =>
 const regionValid = (r: Region | undefined): r is Region =>
   !!r && idValid(r.id) && extentValid(r, r.version) && tilesValid(r) && labelValid(r.name) &&
   labelValid(r.suggestedName) && biomeValid(r.biome) &&
+  (r.heights === undefined || (r.version === 3 && Array.isArray(r.heights)
+    && r.width === 8 && r.height === 8 && r.heights.length === 8
+    && r.heights.every(row => typeof row === 'string' && /^[0-9]{8}$/.test(row)))) &&
   (r.version === undefined || boundedInt(r.version, 1, 3)) &&
   (r.version !== 3 || idValid(r.regionId)) &&
   (r.regionId === undefined || (idValid(r.regionId) && r.width === 8 && r.height === 8 &&
@@ -159,11 +165,13 @@ const dreamValid = (p: DreamState) => {
       !p.clues.every(c => c && dreamId(c.id) && dreamText(c.rune,48) && dreamText(c.line,300)) ||
       new Set(p.clues.map(c => c.id)).size !== p.clues.length ||
       (p.message !== undefined && !dreamText(p.message,360))) return false;
-  if (p.inside === false) return p.area === undefined && p.exit === undefined &&
+  if (p.inside === false) return p.area === undefined && p.castle === undefined && p.exit === undefined &&
     p.door === undefined && p.finale === undefined && p.sites === undefined;
   if (p.inside !== true || !pointValid(p.area) || p.area.width !== 64 || p.area.height !== 64 ||
       !fits(p.area, infiniteMax) || !outsideCore(p.area) ||
       !Array.isArray(p.sites) || p.sites.length !== 3) return false;
+  if (p.castle !== undefined && (!p.castle || p.castle.version !== 1 || !castleStyles.includes(p.castle.style)
+      || Object.keys(p.castle).length !== 2)) return false;
   const local = (pt: Point) => pointValid(pt) && fits({...pt, width: 1, height: 1},
     {minX: p.area.x, minY: p.area.y, width: 64, height: 64});
   return local(p.exit) && local(p.door) && dreamText(p.door.name,96) && local(p.finale) &&

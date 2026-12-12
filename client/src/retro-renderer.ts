@@ -1,5 +1,6 @@
 import { paintGateway, paintSprite, type SpriteKind } from './art';
 import { dreamMarkers, dreamWall, paintDreamIcon, type DreamMarker } from './dream-art';
+import { castlePaving, castleSkyline, castleTile, type CastleEmit, type CastleLayout } from './castle-modules';
 import { worldGates } from './gates';
 import type { BuildingKind, Civilization, DreamActorKind, DreamState, ObjectKind, Player, Point, Region, World } from './protocol';
 import { bufferSize, clipDepth, pitchBasis, settings, type Quality } from './retro-model';
@@ -10,7 +11,7 @@ const atlasSize = 128, cell = 32, stride = 6;
 const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree', 'gate',
   'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss',
   'forest','meadow','gravel','marsh','sand','snow','mystic','snowtree','fog','return',
-  'spring','bloom','pebble','seed','quest'] as const;
+  'spring','bloom','pebble','seed','quest','crest'] as const;
 // 8 atlas columns × 4 rows, including spare cells. WebGL 1 power-of-two.
 const atlasWidth = 256;
 type Texture = typeof textureNames[number] | DreamActorKind;
@@ -31,6 +32,7 @@ uniform float u_actor_batch;
 varying mediump vec2 v_uv;
 varying mediump float v_light;
 varying mediump float v_distance;
+varying mediump float v_range;
 void main() {
   vec3 p = a_pos - u_eye;
   float forward = dot(p.xz, vec2(u_angle.x, -u_angle.y));
@@ -44,6 +46,7 @@ void main() {
   v_uv = a_uv;
   v_light = mix(a_light, 1.0, u_actor_batch);
   v_distance = depth;
+  v_range = length(p.xz);
 }
 `;
 const fragment = `
@@ -51,14 +54,17 @@ precision mediump float;
 uniform sampler2D u_texture;
 uniform vec3 u_fog;
 uniform mediump float u_far;
+uniform mediump float u_skyline;
 varying mediump vec2 v_uv;
 varying mediump float v_light;
 varying mediump float v_distance;
+varying mediump float v_range;
 void main() {
   vec4 texel = texture2D(u_texture, v_uv);
-  if (texel.a < 0.5) discard;
+  if (texel.a < 0.5 || v_distance > u_far || (u_skyline > .5 && v_range < 8.0)) discard;
   float fog = clamp((v_distance - 3.0) / (u_far - 2.0), 0.0, 1.0);
-  gl_FragColor = vec4(mix(texel.rgb * v_light, u_fog, fog * fog), 1.0);
+  vec3 lit = mix(texel.rgb * v_light, mix(u_fog, vec3(.24,.23,.32), .6), u_skyline * .43);
+  gl_FragColor = vec4(mix(lit, u_fog, fog * fog), 1.0);
 }
 `;
 
@@ -119,6 +125,18 @@ function atlasCanvas() {
       paintGateway(g, 32, name === 'return');
     } else if (name === 'fog') {
       pixel('#2b2b40',0,0,32,32);
+    } else if (name === 'crest') {
+      // Woven violet cloth with a gold moon and a silver tower. The last
+      // unused atlas cell keeps the original texture allocation unchanged.
+      pixel('#392945',0,0,32,32); pixel('#59395c',2,1,28,30);
+      pixel('#a77c52',2,1,2,30); pixel('#a77c52',28,1,2,30);
+      for (let x=6;x<28;x+=5) pixel('#644566',x,1,1,30);
+      pixel('#deb471',12,4,9,2); pixel('#deb471',9,6,6,2);
+      pixel('#deb471',8,8,4,4); pixel('#deb471',10,12,5,2);
+      pixel('#deb471',13,14,9,2);
+      pixel('#b8a4c6',11,20,10,8);
+      for (const x of [10,15,20]) pixel('#e8d8e9',x,18,3,3);
+      pixel('#57435f',15,24,2,4); pixel('#a77c52',6,29,20,1);
     } else if (name === 'quest') {
       smallIcons.forEach((icon, j) => {
         g.save(); g.translate((j%2)*16,Math.floor(j/2)*16);
@@ -183,9 +201,9 @@ function billboard(w: Writer, x: number, z: number, rx: number, rz: number, widt
 
 // Dynamic actor quads are upright in world Y; only their lateral offsets
 // face the camera. The third vertex attribute is offset, not lighting.
-function actorSprite(w: Writer, x: number, z: number, size: number, name: Texture) {
+function actorSprite(w: Writer, x: number, z: number, size: number, name: Texture, lift = 0) {
   const [u0, v0, u1, v1] = uv.get(name)!;
-  const bottom: P = [x, 0, z], top: P = [x, size, z], half = size / 2;
+  const bottom: P = [x, lift, z], top: P = [x, size+lift, z], half = size / 2;
   point(w, bottom, u0, v1, -half); point(w, bottom, u1, v1, half); point(w, top, u1, v0, half);
   point(w, bottom, u0, v1, -half); point(w, top, u1, v0, half); point(w, top, u0, v0, -half);
 }
@@ -224,10 +242,52 @@ function hut(w: Writer, x: number, z: number, width: number, depth: number, h: n
   quad(w,[b,h,n],[b,h,s],[b,ridge,z],[b,ridge,z],'timber',.68);
 }
 
+function castleEmitter(w: Writer): CastleEmit {
+  return {
+    box(x,z,width,depth,top,material,cap,base) {
+      box(w,x,z,width,depth,top,material,cap,base);
+      if (base !== undefined && material==='timber' && width>=1 && depth>=.15) {
+        // Only the hall ceiling and its crossbeams need a visible underside.
+        const l=x-width/2,r=x+width/2,n=z-depth/2,s=z+depth/2;
+        quad(w,[l,base,n],[r,base,n],[r,base,s],[l,base,s],material,.56);
+      }
+    },
+    roof(x,z,width,depth,base,peak,material) {
+      const l=x-width/2, r=x+width/2, n=z-depth/2, t=z+depth/2;
+      const a: P=[l,base,n], b: P=[r,base,n], c: P=[r,base,t], d: P=[l,base,t];
+      const e: P=[x-width*.23,peak,z], f: P=[x+width*.23,peak,z];
+      quad(w,a,b,f,e,material,.69); quad(w,b,c,f,f,material,.83);
+      quad(w,c,d,e,f,material,1); quad(w,d,a,e,e,material,.78);
+    },
+  };
+}
+
+function castleLayout(dream?: DreamState): CastleLayout | undefined {
+  return dream?.inside && dream.castle ? {x:dream.area.x,y:dream.area.y,style:dream.castle.style,open:dream.open,
+    datum:{citadel:2.88,spire:3.24,bastion:2.52}[dream.castle.style]} : undefined;
+}
+
+function slopes(w: Writer, terrain: RetroTerrain, x: number, z: number, floor: number, road: boolean) {
+  const edges = [
+    [x-1,z,x,z+1,x,z],
+    [x+1,z,x+1,z,x+1,z+1],
+    [x,z-1,x,z,x+1,z],
+    [x,z+1,x+1,z+1,x,z+1],
+  ];
+  for (const [nx,nz,ax,az,bx,bz] of edges) {
+    const neighbor = terrain.sample(nx,nz);
+    if (!neighbor) continue;
+    const low = neighbor.relief + (neighbor.tile === '~' ? -.11 : 0);
+    if (low >= floor) continue; // Just the upper tile owns the stone riser.
+    quad(w,[ax,low,az],[bx,low,bz],[bx,floor,bz],[ax,floor,az],road && neighbor.tile==='=' ? 'path' : 'gravel',.82);
+  }
+}
+
 function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gates: ReturnType<typeof worldGates>,
                     overlays: readonly Feature[], dream: DreamState | undefined, markers: readonly DreamMarker[]) {
   const w: Writer = { data: [], offset: 0 };
   const x0 = chunk.x*CHUNK, z0 = chunk.y*CHUNK;
+  const layout = castleLayout(dream), emit = layout ? castleEmitter(w) : undefined;
   const localGates = gates.filter(g => chunkOf(g.x,g.y) === chunk.key);
   let tiles = 0, visibleGates = 0, buildings = 0, items = 0;
   let dreamWallCount = 0, dreamMarkerCount = 0;
@@ -240,12 +300,16 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
       const {tile, village, landmark} = sample;
       biome ??= sample.biome;
       const gate = localGates.find(g => g.x === x && g.y === z);
-      const ground = tile === '=' ? 'path' : tile === '~' ? 'water' : sample.biome ? grounds[sample.biome] : 'grass';
-      const floor = tile === '~' ? -.11 : 0;
+      const paved = layout && sample.raised && (tile==='.' || tile==='=') ? castlePaving(x,z,layout) : undefined;
+      const ground = paved ?? (tile === '=' ? 'path' : tile === '~' ? 'water' : sample.biome ? grounds[sample.biome] : 'grass');
+      const floor = sample.relief + (tile === '~' ? -.11 : 0);
       const hash = (x*53 + z*31 + x*z*17) >>> 0;
       quad(w,[x,floor,z+1],[x+1,floor,z+1],[x+1,floor,z],[x,floor,z],ground,.86+(hash%4)*.04);
-      if (tile === '#' && !gate) {
-        const castle = dreamWall(dream,x,z);
+      if (sample.raised) slopes(w,terrain,x,z,floor,tile==='=');
+      const built = layout && emit && sample.raised && castleTile(emit,x,z,floor,tile,layout);
+      if (built) dreamWallCount++;
+      if (tile === '#' && !gate && !built) {
+        const castle = layout ? 0 : dreamWall(dream,x,z);
         if (castle) {
           dreamWallCount++;
           const h = castle === 2 ? 2.25 : 1.65;
@@ -253,19 +317,31 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
           for (const [dx,dz] of [[.25,.25],[.75,.75]]) box(w,x+dx,z+dz,.26,.26,h+.25,'stone', 'stone',h);
         } else if (village && rooms.has(x+':'+z)) hut(w,x+.5,z+.5,1,1,1.30);
         else if (village) box(w,x+.5,z+.5,1,1,1.04,'stone');
-        else box(w,x+.5,z+.5,1,1,.76+hash%5*.105,
+        else if (layout && sample.raised) {
+          const h = .60+(hash%5)*.24;
+          box(w,x+.5,z+.5,1,1,floor+h,'gravel','gravel',floor);
+          if (hash%5<=1) box(w,x+.44,z+.46,.55,.63,floor+h+.67,'stone','gravel',floor+h);
+        } else box(w,x+.5,z+.5,1,1,.76+hash%5*.105,
                  sample.biome === 'desert' ? 'sand' : sample.biome === 'mystic' ? 'mystic' : 'gravel',
                  sample.biome === 'snow' ? 'snow' : undefined);
       } else if (tile === 'T') {
-        crossed(w,x+.5,z+.5,1.12,1.49+(hash%5)*.12,sample.biome === 'snow' ? 'snowtree' : 'tree');
+        const large = layout && sample.raised;
+        crossed(w,x+.5,z+.5,large ? 1.3 : 1.12,large ? 2+(hash%5)*.29 : 1.49+(hash%5)*.12,
+          sample.biome === 'snow' ? 'snowtree' : 'tree',floor);
+      }
+      // A few low off-center props leave every existing walking tile clear.
+      if (layout && sample.raised && tile==='.' && z>layout.y+39 && Math.abs(x-layout.x-31)>2) {
+        if (hash%23===0) box(w,x+.24,z+.27,.31,.23,floor+.19,'gravel','stone',floor);
+        else if (hash%17===0) crossed(w,x+.73,z+.22,.31,.32,'tree',floor);
       }
       // Never paint a speculative floor. A fog curtain masks the exposed
       // edge of a received passable tile until the adjacent chunk arrives.
       if (tile !== '#') {
-        if (!terrain.sample(x-1,z)) quad(w,[x,-.15,z+1],[x,-.15,z],[x,2.4,z],[x,2.4,z+1],'fog');
-        if (!terrain.sample(x+1,z)) quad(w,[x+1,-.15,z],[x+1,-.15,z+1],[x+1,2.4,z+1],[x+1,2.4,z],'fog');
-        if (!terrain.sample(x,z-1)) quad(w,[x,-.15,z],[x+1,-.15,z],[x+1,2.4,z],[x,2.4,z],'fog');
-        if (!terrain.sample(x,z+1)) quad(w,[x+1,-.15,z+1],[x,-.15,z+1],[x,2.4,z+1],[x+1,2.4,z+1],'fog');
+        const low=floor-.15, high=floor+(layout ? 1.28 : 2.4);
+        if (!terrain.sample(x-1,z)) quad(w,[x,low,z+1],[x,low,z],[x,high,z],[x,high,z+1],'fog');
+        if (!terrain.sample(x+1,z)) quad(w,[x+1,low,z],[x+1,low,z+1],[x+1,high,z+1],[x+1,high,z],'fog');
+        if (!terrain.sample(x,z-1)) quad(w,[x,low,z],[x+1,low,z],[x+1,high,z],[x,high,z],'fog');
+        if (!terrain.sample(x,z+1)) quad(w,[x+1,low,z+1],[x,low,z+1],[x,high,z+1],[x+1,high,z+1],'fog');
       }
       if (village && x === world.sign.x && z === world.sign.y) crossed(w,x+.5,z+.5,.68,.68,'sign');
       if (landmark) {
@@ -313,15 +389,17 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
     }
   }
   for (const marker of markers) {
-    if (!terrain.sample(marker.x,marker.y,chunk.key)) continue;
+    const sample = terrain.sample(marker.x,marker.y,chunk.key);
+    if (!sample) continue;
     dreamMarkerCount++;
-    const x = marker.x+.5, z = marker.y+.5;
+    const x = marker.x+.5, z = marker.y+.5, floor = sample.relief;
     switch (marker.kind) {
-      case 'ghost': crossed(w,x+.16,z,.82,1.05,'ghost',.2); break;
-      case 'fairy': crossed(w,x+.22,z,.62,.7,'fairy',.5); break;
-      case 'animal': crossed(w,x+.27,z,.72,.69,'animal',.02); break;
+      case 'ghost': crossed(w,x+.16,z,.82,1.05,'ghost',floor+.2); break;
+      case 'fairy': crossed(w,x+.22,z,.62,.7,'fairy',floor+.5); break;
+      case 'animal': crossed(w,x+.27,z,.72,.69,'animal',floor+.02); break;
       case 'dream_closed':
       case 'dream_open':
+        if (layout && sample.raised) { crossed(w,x,z,.45,.39,'quest',floor+2.35); break; }
         // The server alone determines whether the player may cross the tile.
         for (const offset of [-.47,.47]) box(w,x+offset,z,.12,.34,1.8,'stone');
         box(w,x,z,1.05,.34,1.96,'stone','stone',1.8);
@@ -333,13 +411,13 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
       case 'dream_enter':
       case 'dream_exit': {
         const c = marker.kind === 'dream_enter' ? x+.35 : x;
-        for (const offset of [-.37,.37]) box(w,c+offset,z,.13,.23,1.5,'mystic');
-        box(w,c,z,.87,.23,1.65,'stone','mystic',1.5);
-        crossed(w,c,z,.52,.52,'quest',.76); break;
+        for (const offset of [-.37,.37]) box(w,c+offset,z,.13,.23,floor+1.5,'mystic','mystic',floor);
+        box(w,c,z,.87,.23,floor+1.65,'stone','mystic',floor+1.5);
+        crossed(w,c,z,.52,.52,'quest',floor+.76); break;
       }
       default:
-        box(w,x+.17,z+.2,.44,.47,.45,'stone');
-        crossed(w,x+.17,z+.2,.51,.51, marker.kind === 'dream_memorial' ? 'quest' : 'spring',.46); break;
+        box(w,x+.17,z+.2,.44,.47,floor+.45,'stone','stone',floor);
+        crossed(w,x+.17,z+.2,.51,.51, marker.kind === 'dream_memorial' ? 'quest' : 'spring',floor+.46); break;
     }
   }
   return { geometry:new Float32Array(w.data), tiles, visibleGates, buildings, items, biome, dreamWallCount, dreamMarkerCount };
@@ -418,11 +496,14 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     const scale = gl.getUniformLocation(program, 'u_scale'), far = gl.getUniformLocation(program, 'u_far');
     const vertical = gl.getUniformLocation(program, 'u_pitch'), clip = gl.getUniformLocation(program, 'u_clipZ');
     const actorBatch = gl.getUniformLocation(program, 'u_actor_batch');
-    gl.uniform3f(gl.getUniformLocation(program, 'u_fog'), .17,.17,.25);
+    const fog = gl.getUniformLocation(program, 'u_fog');
+    const skylineMode = gl.getUniformLocation(program,'u_skyline');
+    let climate: string | undefined;
     const pos = gl.getAttribLocation(program, 'a_pos'), tex = gl.getAttribLocation(program, 'a_uv');
     const dim = gl.getAttribLocation(program, 'a_light');
     for (const a of [pos, tex, dim]) gl.enableVertexAttribArray(a);
-    const actors = buffer();
+    const actors = buffer(), skyline = buffer();
+    let skylineCount=0;
     const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 1));
     const dst = { data: dynamic, offset: 0 };
     gl.bindBuffer(gl.ARRAY_BUFFER, actors);
@@ -463,10 +544,16 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         overlays = updated;
       },
       setDream(next?: DreamState) {
-        const area = next?.inside ? next.area.x+':'+next.area.y : '';
+        const layout = castleLayout(next);
+        const area = next?.inside ? next.area.x+':'+next.area.y+':'+(layout?.style ?? '') : '';
         if (area !== dreamArea) {
           // A modest one-time cache refresh when the player crosses the portal.
           dreamArea = area; invalidate(meshes.keys());
+          const writer: Writer = { data:[],offset:0 };
+          if (layout) castleSkyline(castleEmitter(writer),layout);
+          skylineCount=writer.offset/stride;
+          gl!.bindBuffer(gl!.ARRAY_BUFFER,skyline);
+          gl!.bufferData(gl!.ARRAY_BUFFER,new Float32Array(writer.data),gl!.STATIC_DRAW);
         }
         dream = next;
         const updated = new Map<string, DreamMarker[]>();
@@ -511,19 +598,29 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
             const p = local[i];
             const avatar = p.avatar === 'ember' || p.avatar === 'moss' || p.avatar === 'moon' ? p.avatar : undefined;
             const kind = p.kind === 'ai' ? 'ai-' + (avatar ?? 'moon') : (avatar ?? 'guest');
-            actorSprite(dst,p.x+.5,p.y+.5,.92,kind as Texture);
+            actorSprite(dst,p.x+.5,p.y+.5,.92,kind as Texture,terrain.elevation(p.x,p.y));
           }
           actorVertices = dst.offset / stride;
           gl!.bindBuffer(gl!.ARRAY_BUFFER, actors);
           gl!.bufferSubData(gl!.ARRAY_BUFFER, 0, dynamic.subarray(0,dst.offset));
           mark('retroActors', Math.min(cap.actors,local.length));
         }
-        gl!.uniform3f(eye,position.x+.5,.71,position.y+.5);
+        const layout = castleLayout(dream);
+        const mood = layout?.style ?? '';
+        if (climate !== mood) {
+          climate = mood;
+          const backdrop: [number,number,number] = mood === 'spire' ? [.27,.25,.36] :
+            mood === 'citadel' ? [.31,.265,.33] : mood === 'bastion' ? [.24,.28,.315] : [.17,.17,.25];
+          gl!.uniform3f(fog,...backdrop);
+          gl!.clearColor(...backdrop,1);
+        }
+        const eyeHeight = .71+terrain.elevation(position.x,position.y);
+        gl!.uniform3f(eye,position.x+.5,eyeHeight,position.y+.5);
         gl!.uniform2f(angle,Math.sin(heading),Math.cos(heading));
         gl!.uniform2f(vertical,...pitchBasis(pitch));
         gl!.clear(gl!.COLOR_BUFFER_BIT | gl!.DEPTH_BUFFER_BIT);
         gl!.uniform1f(actorBatch,0);
-        const chunks = nearbyChunks(terrain,position,heading,pitch,cap.distance,w/h);
+        const chunks = nearbyChunks(terrain,position,heading,pitch,cap.distance,w/h,!!layout,eyeHeight);
         const wanted = new Set(chunks.map(chunk => chunk.key));
         let draws = 0, vertices = 0, tiles = 0, visibleGates = 0, buildings = 0, items = 0, dreamWalls = 0, dreamProps = 0;
         let built = 0, pending = false;
@@ -531,6 +628,22 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         // Chunks share the current finite Echo chart's small signed coordinates
         // (currently -128..255); these integers remain exact in float32.
         const missing = !terrain.sample(ax,az);
+        // A single cheap, authorised structure silhouette (no invented tiles)
+        // is visible beyond the existing local terrain stream during approach.
+        const skylineVisible = !!layout && !missing && skylineCount > 0 &&
+          position.x >= layout.x && position.x < layout.x+64 &&
+          position.y >= layout.y && position.y < layout.y+64;
+        gl!.uniform2f(clip,...clipDepth(skylineVisible ? 62 : cap.distance));
+        gl!.uniform1f(far,cap.distance);
+        if (skylineVisible) {
+          gl!.uniform1f(skylineMode,1); gl!.uniform1f(far,62);
+          bind(skyline); gl!.drawArrays(gl!.TRIANGLES,0,skylineCount);
+          // Keep the coarse building in the background where detail streams
+          // in. Clearing only depth avoids overlapping near-coplanar meshes.
+          gl!.clear(gl!.DEPTH_BUFFER_BIT);
+          draws++; vertices += skylineCount;
+        }
+        gl!.uniform1f(skylineMode,0); gl!.uniform1f(far,cap.distance);
         if (!missing) for (const chunk of chunks) {
           let mesh = meshes.get(chunk.key);
           if (!mesh) {
@@ -571,6 +684,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         mark('retroTerrain',terrain.sample(ax,az)?.biome ?? (missing ? 'pending' : 'legacy'));
         mark('retroPending',Number(pending));
         mark('retroDreamWalls',dreamWalls); mark('retroDreamProps',dreamProps);
+        mark('retroCastleSkyline', Number(skylineVisible)); mark('retroFloor', Math.round((eyeHeight-.71)*100)/100);
         return { missing, pending };
       },
       destroy() { canvas.removeEventListener('webglcontextlost',onLoss); cleanup(); },

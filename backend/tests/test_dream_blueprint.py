@@ -212,3 +212,29 @@ def test_bad_hint_uses_deterministic_caller_fallback_without_opening_network(mon
 
     monkeypatch.setattr(dream_blueprint, "_generate", forbidden)
     assert asyncio.run(choose_hint("http://127.0.0.1:11434", "gemma4:e2b", ("Dívej se.", "<img>"))) is None
+
+
+def test_optional_castle_mode_accepts_bounded_gemma_design_only_when_requested():
+    variant = {**BLUEPRINT,"castle":{"version":1,"style":"bastion"}}
+    body = ollama_response(json.dumps(variant,ensure_ascii=False))
+    result,requests = asyncio.run(remote(body,lambda url:author_with_metrics(url,"castle-v1",castle=True)))
+    assert result[0]==variant
+    assert len(requests)==1
+    assert requests[0][1]["format"]["properties"]["castle"]["properties"]["style"]["enum"]==[
+        "citadel","spire","bastion"]
+    assert requests[0][1]["options"]["num_predict"]==MAX_TOKENS
+
+    async def strict(url):
+        with pytest.raises(DreamAuthorError):
+            await author_with_metrics(url,"castle-v1")
+    asyncio.run(remote(body,strict))
+
+
+@pytest.mark.parametrize("design",[{"version":True,"style":"spire"},{"version":1,"style":"anything"},
+                                  {"version":1,"style":"spire","height":500}])
+def test_local_model_cannot_supply_geometry_or_unversioned_design(design):
+    body = ollama_response(json.dumps({**BLUEPRINT,"castle":design},ensure_ascii=False))
+    async def run(url):
+        with pytest.raises(DreamAuthorError):
+            await author_with_metrics(url,"castle-v1",castle=True)
+    asyncio.run(remote(body,run))

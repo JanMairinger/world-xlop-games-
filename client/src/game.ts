@@ -102,6 +102,17 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       if (!dream) { delete parent.dataset.dreamScene; return; }
       parent.dataset.dreamScene = dream.inside ? 'inside' : 'portal';
       if (dream.inside) for (const r of regions.values()) {
+        if (dream.castle && r.heights) {
+          for (let j=0;j<r.height;j++) {
+            const row = r.heights[j], tiles = r.tiles[j];
+            for (let i=0;i<r.width;) {
+              const start=i, level = row[i++];
+              if (level==='0' || tiles[start]==='#') continue;
+              while (i<r.width && row[i]===level && tiles[i]!=='#') i++;
+              g.fillStyle(0xd0b8d5,+level*.026).fillRect((r.x+start)*size,(r.y+j)*size,(i-start)*size,size);
+            }
+          }
+        }
         const minX = Math.max(r.x,dream.area.x+16), maxX = Math.min(r.x+r.width,dream.area.x+48);
         const minY = Math.max(r.y,dream.area.y+10), maxY = Math.min(r.y+r.height,dream.area.y+39);
         for (let y=minY; y<maxY; y++) for (let x=minX; x<maxX; x++) {
@@ -405,7 +416,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     },
     setQuest(point) { questPoint = point; scene.drawQuest(); },
     setDream(next) {
-      const signature = JSON.stringify([next?.area,dreamMarkers(next)]);
+      const signature = JSON.stringify([next?.area,next?.castle,dreamMarkers(next)]);
       if (signature === dreamSignature) return;
       dreamSignature = signature; dream = next; scene.drawDream();
     },

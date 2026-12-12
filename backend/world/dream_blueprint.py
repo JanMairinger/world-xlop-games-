@@ -18,6 +18,7 @@ BIOMES = ("forest", "mystic", "mountain", "snow")
 SLOTS = ("west", "east", "south")
 SITE_KINDS = ("grove", "cave", "chapel", "courtyard")
 ACTOR_KINDS = ("ghost", "fairy", "animal")
+CASTLE_STYLES = ("citadel", "spire", "bastion")
 MODEL = "gemma4:e2b"
 TIMEOUT = 180
 MAX_BODY = 32768   # Includes Ollama's optional token-context array.
@@ -65,6 +66,26 @@ SCHEMA = _object(
     ending=_text(30, 180),
     order=_three(_choice(SLOTS)),
 )
+
+
+CASTLE_SCHEMA = _object(version={"type": "integer", "enum": [1]}, style=_choice(CASTLE_STYLES))
+BLUEPRINT_WITH_CASTLE = _object(**SCHEMA["properties"], castle=CASTLE_SCHEMA)
+
+
+def validate_castle(value) -> dict:
+    if (type(value) is not dict or set(value) != {"version", "style"} or
+        type(value["version"]) is not int or value["version"] != 1 or
+        type(value["style"]) is not str or value["style"] not in CASTLE_STYLES):
+        raise ValueError("Unsupported castle kit")
+    return {"version":1,"style":value["style"]}
+
+
+def split_blueprint(value):
+    """Validate opt-in design separately so classic v1 JSON remains deployable."""
+    if type(value) is dict and "castle" in value:
+        castle = validate_castle(value["castle"])
+        return validate_blueprint({key: val for key,val in value.items() if key != "castle"}), castle
+    return validate_blueprint(value), None
 
 
 def _check(rule, value):
@@ -229,20 +250,31 @@ async def _generate(target, request, timeout):
 _PROVIDER_ERRORS = (OSError, EOFError, ValueError, RecursionError, asyncio.TimeoutError, asyncio.LimitOverrunError)
 
 
-async def author_with_metrics(url: str, seed: str, model: str = MODEL) -> tuple[dict, dict]:
+async def author_with_metrics(url: str, seed: str, model: str = MODEL, *, castle=False) -> tuple[dict, dict]:
     """Author once. Direct loopback, no network/credential discovery, retries or redirects."""
     target = _target(url, model, seed)
     numeric_seed = int.from_bytes(sha256(seed.encode("ascii")).digest()[:4], "big") & 0x7fffffff
     request = {
-        "model": model, "stream": False, "think": False, "format": SCHEMA, "keep_alive": "1m",
-        "system": SYSTEM, "prompt": PROMPT,
+        "model": model, "stream": False, "think": False,
+        "format": BLUEPRINT_WITH_CASTLE if castle else SCHEMA, "keep_alive": "1m",
+        "system": SYSTEM, "prompt": PROMPT + (
+            " Podle významu hradu vyber castle.version 1 a architektonický kit castle.style: "
+            "citadel (monumentální obrana), spire (magické štíhlé věže), "
+            "bastion (široké opevnění). Jen tato dvě pole, žádné souřadnice." if castle else ""),
         "options": {"seed": numeric_seed, "temperature": 0.72, "num_predict": MAX_TOKENS,
                     "num_ctx": MAX_CONTEXT, "num_thread": 2},
     }
     started = time.monotonic()
     try:
         payload = await _generate(target, request, TIMEOUT)
-        plan = validate_blueprint(_json(payload["response"]))
+        raw = _json(payload["response"])
+        if castle:
+            plan, design = split_blueprint(raw)
+            if design is None:
+                raise ValueError("Missing opt-in castle kit")
+            plan["castle"] = design
+        else:
+            plan = validate_blueprint(raw)
     except _PROVIDER_ERRORS:
         # Never log model text or provider bodies. Failure is explicit and
         # leaves normal geography alone; a fixture is not advertised as AI.
