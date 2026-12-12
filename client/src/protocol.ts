@@ -54,14 +54,24 @@ export type DreamState = { type: 'dream'; title: string; legend: [string, string
   open: boolean; done: boolean; resolved?: boolean; clues: DreamClue[]; message?: string } &
   ({ inside: false; area?: never; castle?: never; exit?: never; sites?: never; door?: never; finale?: never } | { inside: true; area: Point & GenesisBounds; castle?: DreamCastle; exit: Point;
     sites: [DreamSite, DreamSite, DreamSite]; door: Point & { name: string }; finale: Point });
+export type DreamCombatEvent = 'hit' | 'kill' | 'miss' | 'hurt' | 'ko' | 'claim';
+export type DreamCombatState = {
+  type: 'dream_combat'; phase: 'fight' | 'treasure' | 'claimed';
+  hp: number; kills: number; total: 10;
+  enemies: (Point & { id: number; hp: number })[]; chest: Point;
+  event?: DreamCombatEvent | null; seq?: number; message?: string;
+};
+const combatEvents = ['hit','kill','miss','hurt','ko','claim'];
 export type QuestStage = 0 | 1 | 2 | 3;
 export type Response =
   | { type: 'quest'; stage: QuestStage }
   | Civilization
   | BuildingInspection
   | DreamState
+  | DreamCombatState
+  | { type: 'dream_combat_idle' }
   | { type: 'dream_hint'; text: string; source?: 'gemma' | 'fallback' }
-  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; players: Player[] }
+  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; dreamCombat?: boolean; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
   | { type: 'overview'; regions: OverviewRegion[] }
@@ -155,6 +165,16 @@ const civilizationValid = (p: Civilization) =>
 
 const dreamText = (t: unknown, length: number): t is string =>
   typeof t === 'string' && t.length > 0 && t.length <= length && !/[\p{Cc}\p{Cf}]/u.test(t);
+function combatValid(p: DreamCombatState) {
+  return p.total===10 && boundedInt(p.hp,1,6) && boundedInt(p.kills,0,10) &&
+    (p.kills<10 ? p.phase==='fight' : p.phase==='treasure'||p.phase==='claimed') &&
+    pointValid(p.chest) && Array.isArray(p.enemies) && p.enemies.length===10-p.kills &&
+    p.enemies.every(e=>pointValid(e)&&boundedInt(e.id,1,10)&&boundedInt(e.hp,1,2)) &&
+    new Set(p.enemies.map(e=>e.id)).size===p.enemies.length &&
+    (p.event==null||combatEvents.includes(p.event)) &&
+    (p.seq===undefined||boundedInt(p.seq,0,Number.MAX_SAFE_INTEGER)) &&
+    (p.message===undefined||dreamText(p.message,150));
+}
 const dreamId = (id: DreamSiteId) => dreamSiteIds.includes(id);
 const dreamValid = (p: DreamState) => {
   if (!dreamText(p.title,96) || !Array.isArray(p.legend) || p.legend.length !== 3 ||
@@ -188,6 +208,8 @@ export function parsePacket(value: unknown): Response | null {
     if (!packet || typeof packet !== 'object') return null;
     switch (packet.type) {
       case 'dream': return dreamValid(packet) ? packet : null;
+      case 'dream_combat': return combatValid(packet) ? packet : null;
+      case 'dream_combat_idle': return Object.keys(packet).length===1 ? packet : null;
       case 'dream_hint': return dreamText(packet.text,480) &&
         (packet.source === undefined || packet.source === 'gemma' || packet.source === 'fallback') ? packet : null;
       case 'civilization_building':
@@ -207,6 +229,7 @@ export function parsePacket(value: unknown): Response | null {
         const { world } = packet;
         return Array.isArray(packet.players) && typeof packet.selfId === 'string' &&
           (packet.resumeToken === undefined || typeof packet.resumeToken === 'string') &&
+          (packet.dreamCombat === undefined || typeof packet.dreamCombat === 'boolean') &&
           (packet.questStage === undefined || boundedInt(packet.questStage, 0, 3)) && world &&
           boundedInt(world.width, 1, 100) &&
           boundedInt(world.height, 1, 100) && boundedInt(world.tileSize, 1, 40) && tilesValid(world) &&

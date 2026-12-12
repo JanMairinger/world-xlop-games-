@@ -3,11 +3,11 @@ import { gateArrow, nearbyGate, worldGates } from './gates';
 import Phaser from 'phaser';
 import { adjacent, cardinalStart, walkTravel } from './walk';
 import { paintGateway, paintLandmark, paintSprite, paintTerrain, paintWorld, spriteKinds, type SpriteKind } from './art';
-import { mapBounds, type Civilization, type DreamState, type Player, type Point, type Region, type World } from './protocol';
+import { mapBounds, type Civilization, type DreamCombatState, type DreamState, type Player, type Point, type Region, type World } from './protocol';
 
 type Lore = 'sign' | 'mayor';
 type Actor = { actor: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; gridX: number; gridY: number };
-export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; setQuest(point?: Point): void; setDream(state?: DreamState): void; destroy(): void };
+export type Board = { setPlayers(players: Player[], selfId: string): void; follow(id: string): void; setRegion(region: Region): void; removeRegion(id: string): void; setCivilization(next?: Civilization): void; visible(active: boolean): void; setQuest(point?: Point): void; setDream(state?: DreamState): void; setCombat(state?: DreamCombatState): void; destroy(): void };
 
 export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lore) => void): Board {
   const size = world.tileSize;
@@ -22,6 +22,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
   let civilization: Civilization | undefined, civicSignature = '';
   let questPoint: Point | undefined;
   let dream: DreamState | undefined, dreamSignature = '';
+  let combat: DreamCombatState | undefined;
   class GemmaScene extends Phaser.Scene {
     private rendered = new Map<string, Actor>();
     private terrain = new Map<string, Phaser.GameObjects.Image>();
@@ -33,6 +34,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     private gateLabel?: Phaser.GameObjects.Text;
     private civic?: Phaser.GameObjects.Graphics;
     private dreamInk?: Phaser.GameObjects.Graphics;
+    private combatInk?: Phaser.GameObjects.Graphics;
     private dreamParts: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[] = [];
     private questMark?: Phaser.GameObjects.Graphics;
     private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
@@ -76,11 +78,13 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       this.civic = this.add.graphics().setDepth(2);
       this.questMark = this.add.graphics().setDepth(5);
       this.dreamInk = this.add.graphics().setDepth(6);
+      this.combatInk = this.add.graphics().setDepth(8);
       this.drawQuest();
       this.ready = true;
       this.drawCivilization();
       for (const region of regions.values()) this.drawRegion(region);
       this.drawDream();
+      this.drawCombat();
       this.refreshGateMarks();
       this.onResize();
       this.refreshActors();
@@ -91,6 +95,27 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       graphics?.clear();
       if (!graphics || !questPoint) return;
       graphics.lineStyle(2, 0xffd88f, .95).strokeRect(questPoint.x * size + 2, questPoint.y * size + 2, size - 4, size - 4);
+    }
+
+    drawCombat() {
+      const g=this.combatInk;
+      g?.clear();
+      if (!g || !combat) return;
+      const paint=(x:number,y:number,color:number,l:number,t:number,w:number,h:number)=>
+        g.fillStyle(color,1).fillRect((x+l)*size,(y+t)*size,w*size,h*size);
+      for (const e of combat.enemies) {
+        paint(e.x,e.y,0x2a2335,.19,.57,.62,.22);
+        paint(e.x,e.y,0x745a5e,.31,.43,.38,.31);
+        paint(e.x,e.y,0x94ae59,.31,.19,.38,.29);
+        paint(e.x,e.y,0xe5f59c,.37,.31,.08,.07);
+        paint(e.x,e.y,0xe5f59c,.55,.31,.08,.07);
+      }
+      const {x,y}=combat.chest;
+      if(combat.phase!=='claimed') {
+        paint(x,y,0x4b2c29,.16,.34,.68,.39);
+        paint(x,y,0xa46e43,.18,.27,.64,.19);
+        paint(x,y,combat.phase==='treasure'?0xffdf83:0xb8a5ba,.43,.40,.15,.18);
+      }
     }
 
     drawDream() {
@@ -415,6 +440,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       scene.drawCivilization();
     },
     setQuest(point) { questPoint = point; scene.drawQuest(); },
+    setCombat(next) { combat=next; scene.drawCombat(); },
     setDream(next) {
       const signature = JSON.stringify([next?.area,next?.castle,dreamMarkers(next)]);
       if (signature === dreamSignature) return;

@@ -3,6 +3,8 @@ import './style.css';
 import { dreamAdventure, mountAdventureNavigation } from './adventure-nav';
 import { mountAdventureMap } from './adventure-map';
 import './adventure-navigation.css';
+import { mountCombat } from './combat';
+import './combat.css';
 import { mountDream } from './dream';
 import { mountExplorer } from './explorer';
 import { mountCivilization } from './civilization';
@@ -13,7 +15,7 @@ import { mountRetro } from './retro-mode';
 import { MOVE_ACK_DEADLINE, WalkClock } from './walk';
 import { mountOverview } from './overview';
 import { mountProfile, savedProfile, type Profile } from './profile';
-import { biomeLabels, parsePacket, regionFits, type ActorKind, type LifeState, type OverviewRegion, type Player, type Point, type Region, type World } from './protocol';
+import { biomeLabels, parsePacket, regionFits, type ActorKind, type DreamCombatState, type LifeState, type OverviewRegion, type Player, type Point, type Region, type World } from './protocol';
 
 const node = <T extends HTMLElement>(selector: string) => {
   const match = document.querySelector<T>(selector);
@@ -132,17 +134,34 @@ const adventureMap = mountAdventureMap({
 });
 const dream = mountDream(send, stopForOverlay, () => gameCanvas.focus({ preventScroll: true }), refreshModeAction,
   {choose:adventureNav.choose,selected:adventureNav.selected,openMap:adventureMap.open});
+let dreamState: Parameters<typeof dreamAdventure>[0];
+let combatState: DreamCombatState | undefined;
 function applyAdventure(packet?: Parameters<typeof dreamAdventure>[0]) {
-  const view=dreamAdventure(packet);
+  dreamState=packet;
+  paintAdventure();
+}
+function paintAdventure() {
+  const view=dreamAdventure(dreamState,combatState);
   adventureMap.apply(view);
   adventureNav.apply(view);
   node('[data-testid=open-overview]').textContent=view?.bounds ? 'Mapa Snění' : 'Přehled světa';
 }
 
+const combat = mountCombat(gameCanvas,{send,swing:retro.swingCombat,changed:refreshModeAction});
+function applyCombat(next?: DreamCombatState) {
+  const prev=combatState?.phase;
+  combatState=next;
+  if (prev!==next?.phase && (prev==='treasure'||next?.phase==='treasure')) paintAdventure();
+  // Combat and its HUD are always private to the controlled player.
+  const visible=following ? undefined : next;
+  combat.apply(visible); board?.setCombat(visible); retro.setCombat(visible);
+}
 const explorer = mountExplorer(send, p => { board?.setQuest(p); retro.setQuest(p); },
   () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
 
 function nearbyAction() {
+  const objectiveCombat=combat.nearby();
+  if (objectiveCombat) return objectiveCombat;
   const adventure = dream.nearby(false);
   if (adventure) return adventure;
   const objective = explorer.nearby();
@@ -190,7 +209,7 @@ function setStatus(next: Status) {
   explorer.status(online);
   dream.status(online);
   adventureNav.online(online && !following);
-  if (!online) adventureMap.close();
+  if (!online) { adventureMap.close(); applyCombat(); }
   const sessionShown = online || (next === 'reconnecting' && (!!guest?.token || !!account));
   joinForm.hidden = sessionShown;
   presence.hidden = !sessionShown;
@@ -331,6 +350,7 @@ function setFollowing(id: string) {
   board?.follow(following);
   retro.follow(following);
   adventureNav.online(state==='online' && !following);
+  applyCombat(combatState);
   if (following) adventureMap.close();
   gameCanvas.dataset.followId = following;
   updateRegionUI();
@@ -443,6 +463,7 @@ function showPlayers(players: Player[]) {
   for (const entry of oldRows.values()) entry.remove();
   explorer.position(me);
   dream.position(me);
+  combat.position(me);
   adventureNav.position(me);
   board?.setPlayers(actual, self);
   retro.setPlayers(actual, self);
@@ -494,7 +515,7 @@ function leaveSession(preserveName = true) {
   adventureNav.reset();
   adventureMap.close();
   imagination.close(); civilization.reset(); retro.setCivilization();
-  dream.apply(); applyAdventure(); board?.setDream(); retro.setDream();
+  dream.apply(); applyAdventure(); board?.setDream(); retro.setDream(); applyCombat();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
   releaseSocket();
@@ -589,7 +610,7 @@ function connect() {
         persistGuest();
       }
       civilization.reset(); board?.setCivilization(undefined); retro.setCivilization();
-      dream.apply(); applyAdventure(); board?.setDream(); retro.setDream();
+      dream.apply(); applyAdventure(); board?.setDream(); retro.setDream(); applyCombat();
       for (const id of regions.keys()) board?.removeRegion(id);
       regions.clear(); retro.clearRegions(); adventureNav.terrain(); adventureMap.refresh();
       const previousMap = map;
@@ -611,9 +632,14 @@ function connect() {
       landing.hidden = true;
       notice();
       setStatus('online');
+      if (packet.dreamCombat) send({type:'dream_combat_enable'});
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'dream') {
       if (state === 'online') { dream.apply(packet); applyAdventure(packet); board?.setDream(packet); retro.setDream(packet); updateRegionUI(); }
+    } else if (packet.type === 'dream_combat') {
+      if (state === 'online') applyCombat(packet);
+    } else if (packet.type === 'dream_combat_idle') {
+      if (state === 'online') applyCombat();
     } else if (packet.type === 'dream_hint') {
       if (state === 'online') showChat(packet.source === 'fallback' ? 'Průvodce · soukromě' : 'Gemma · soukromě', packet.text, 'ai', true);
     } else if (packet.type === 'quest') {
@@ -672,6 +698,10 @@ function connect() {
         } else settledStep();
       }
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
+      if (packet.code.startsWith('dream_combat_')) {
+        notice(packet.message?.slice(0,150) || 'Bojová akce teď není dostupná.');
+        return;
+      }
       if (packet.code.startsWith('dream_')) {
         const message = packet.message?.slice(0,360) || 'Tato akce teď není dostupná.';
         if (!dream.error(message)) notice(message);
@@ -803,6 +833,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopM
 window.addEventListener('keydown', event => {
   if (event.defaultPrevented) return;
   if (retro.beforeKey(event, gameMode.active())) { event.preventDefault(); return; }
+  if (event.code==='KeyE' && !gameMode.active() && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      !document.querySelector('dialog[open]') && !(event.target as HTMLElement|null)?.matches('input, textarea, select, [contenteditable=true]')) {
+    const combatAction=combat.nearby();
+    if (state==='online' && combatAction) { event.preventDefault(); combatAction.run(); return; }
+  }
   const direction = keys[event.code];
   const target = event.target as HTMLElement | null;
   if (!direction || state !== 'online' || gameMode.blocksMove() || gameMode.hasPointer() ||

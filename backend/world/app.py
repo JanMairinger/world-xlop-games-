@@ -25,6 +25,7 @@ from .map_data import DEFAULT_WORLD_PATH, WorldMap, core_coordinate, load_world
 from .storage import Player, PostgresStore, Store
 from .events import event_envelope
 from .explorer import DONE as QUEST_DONE, Explorer
+from .dream_combat import FULL_MASK, TOTAL as COMBAT_TOTAL, CombatEncounter, inside_castle
 from .dream_state import DreamProgress
 from .dream_land import BITS as DREAM_BITS, PORTAL as DREAM_PORTAL, SLOTS as DREAM_SLOTS
 
@@ -94,6 +95,9 @@ class Peer:
     civilization_at: deque[float] = field(default_factory=deque)
     building_at: deque[float] = field(default_factory=deque)
     dream: bool = False
+    dream_combat: bool = False
+    combat: CombatEncounter | None = None
+    combat_at: deque[float] = field(default_factory=deque)
     dream_progress: DreamProgress = field(default_factory=DreamProgress)
     dream_at: deque[float] = field(default_factory=deque)
     dream_hints_at: deque[float] = field(default_factory=deque)
@@ -134,6 +138,8 @@ class Hub:
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
+        self.combat_active: set[Peer] = set()
+        self.combat_wake = asyncio.Event()
         self.companions: dict[str, Peer] = {}
         self.identity = identity
         self.world_id = identity.world_id if identity else None
@@ -282,6 +288,7 @@ class Hub:
                 if self.explorer and peer.quest_stage is not None:
                     self.explorer.remember(player, peer.quest_stage)
                 del self.connected[player.id]
+                self._end_combat(peer, notify=False)
                 self.broadcast_players()
 
     async def validate_session(self, peer: Peer) -> bool:
@@ -444,6 +451,12 @@ class Hub:
                 await self.move(peer, data)
             elif kind == "chat":
                 await self.chat(peer, data)
+            elif kind=="dream_combat_enable" and peer.dream and self.dream.combat_enabled and set(data)=={"type"}:
+                if not peer.dream_combat:
+                    peer.dream_combat = True
+                    await self.sync_combat(peer)
+            elif peer.dream_combat and kind in ("dream_strike","dream_claim"):
+                await self.combat_action(peer,data)
             elif peer.dream and kind in ("dream_enter","dream_leave","dream_inspect","dream_solve","dream_finish"):
                 await self.dream_action(peer,data)
             elif kind == "quest_step" and peer.quest_stage is not None:
@@ -634,6 +647,7 @@ class Hub:
             "type": "welcome", "selfId": player.id,
             **({"resumeToken": token} if token is not None else {}),
             **({"questStage": peer.quest_stage} if peer.quest_stage is not None else {}),
+            **({"dreamCombat":True} if peer.dream and self.dream.combat_enabled else {}),
             "protocolVersion": 1, "worldId": self.world_id,
             "world": {
                 **self.world.payload(peer.genesis, peer.evolution, peer.infinite),
@@ -700,6 +714,9 @@ class Hub:
         if not self.world.passable(new.x, new.y) or (self.world.genesis and not peer.genesis and new.x >= self.world.width - 1):
             peer.error("blocked", "You cannot walk there.")
             return
+        if peer.combat and peer.combat.kills<COMBAT_TOTAL and (x,y)==peer.combat.chest:
+            peer.error("blocked", "Pokladnici otevřeš až po poražení všech deseti strážců.")
+            return
         across_infinite = peer.infinite and (
             not core_coordinate(old.x, old.y) or not core_coordinate(new.x, new.y))
         if across_infinite:
@@ -721,6 +738,95 @@ class Hub:
         if self.frontier:
             self.frontier.sync_actor(new.id)
         self.broadcast_players()
+        if peer.dream_combat:
+            await self.sync_combat(peer)
+
+    def _end_combat(self, peer, *, notify=True):
+        self.combat_active.discard(peer)
+        if not self.combat_active:
+            self.combat_wake.clear()
+        if peer.combat is not None:
+            peer.combat = None
+            if notify:
+                peer.send({"type":"dream_combat_idle"})
+
+    async def sync_combat(self, peer):
+        land = self.dream.land
+        p = peer.player
+        if not land or not peer.dream_progress.opened or not inside_castle(land,p.x,p.y):
+            self._end_combat(peer)
+        elif peer.combat is None:
+            defeated, claimed = await self.dream.combat_progress(p)
+            peer.combat = CombatEncounter(land,claimed=claimed,defeated=defeated)
+            if not claimed and defeated!=FULL_MASK:
+                self.combat_active.add(peer)
+                self.combat_wake.set()
+            peer.send(peer.combat.snapshot(p.x,p.y))
+
+    async def combat_action(self, peer, data):
+        now = self.clock()
+        if not within_window(peer.combat_at,now,8,2.0):
+            return
+        kind = data["type"]
+        face = data.get("facing")
+        allowed = {"type","facing"} if kind=="dream_strike" and "facing" in data else {"type"}
+        if set(data)!=allowed or ("facing" in data and face not in ("up","down","left","right")):
+            peer.error("dream_combat_invalid", "Neplatná bojová akce.")
+            return
+        p, encounter = peer.player, peer.combat
+        if not encounter or not peer.dream_progress.opened or not inside_castle(self.dream.land,p.x,p.y):
+            peer.error("dream_combat_unavailable", "Úkol začíná až za otevřenou runovou branou.")
+            return
+        defeated, claimed = encounter.defeated, encounter.claimed
+        if kind=="dream_claim":
+            if not encounter.claim(p.x,p.y):
+                peer.error("dream_combat_chest", "Poraž deset strážců a přistup k truhle.")
+                return
+        elif encounter.strike(p.x,p.y,now,face) in ("cooldown","unavailable"):
+            return
+        if (defeated,claimed)!=(encounter.defeated,encounter.claimed):
+            try:
+                persisted = await self.dream.save_combat(p,encounter)
+            except DatabaseError:
+                persisted = False
+            if not persisted:
+                peer.combat = CombatEncounter(self.dream.land,claimed=claimed,defeated=defeated)
+                peer.error("dream_combat_storage", "Bojový postup se teď nepodařilo uložit.")
+                peer.send(peer.combat.snapshot(p.x,p.y))
+                return
+        if encounter.kills==COMBAT_TOTAL:
+            self.combat_active.discard(peer)
+            if not self.combat_active:
+                self.combat_wake.clear()
+        peer.send(encounter.snapshot(p.x,p.y))
+
+    async def combat_loop(self):
+        while True:
+            await self.combat_wake.wait()
+            await asyncio.sleep(.2)
+            async with self.lock:
+                for peer in tuple(self.combat_active):
+                    encounter, p = peer.combat, peer.player
+                    if encounter is None or p is None or peer.overload.is_set():
+                        self._end_combat(peer,notify=False)
+                        continue
+                    previous = encounter.knockouts
+                    if not encounter.tick(p.x,p.y,self.clock()):
+                        continue
+                    if encounter.knockouts!=previous:
+                        land = self.dream.land
+                        x, y = land.door[0], land.door[1]-1
+                        try:
+                            moved=await self.infinite.state.move_position(p.id,p.kind,x,y)
+                        except DatabaseError:
+                            moved=False
+                        if moved:
+                            peer.player = replace(p,x=x,y=y)
+                            self.infinite.sync(peer)
+                            if self.frontier:
+                                self.frontier.sync_actor(p.id)
+                            self.broadcast_players()
+                    peer.send(encounter.snapshot(peer.player.x,peer.player.y))
 
     async def dream_action(self, peer, data):
         dream = self.dream
@@ -758,6 +864,8 @@ class Hub:
             await self.sync_civilization(peer)
             self.broadcast_players()
             update("Vítej ve Snění." if entering else "Vrátil ses do Gemma Village.")
+            if peer.dream_combat:
+                await self.sync_combat(peer)
             return
         if not inside:
             update("Tato akce patří dovnitř Snění.")
@@ -1015,9 +1123,13 @@ def create_app(
         app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state, civilization, explorer, dream)
         if dream and os.getenv("WORLD_DREAM_ENABLED")=="1":
             dream.worker = asyncio.create_task(dream.prepare_once(app.state.hub,filename=os.getenv("WORLD_DREAM_BLUEPRINT_PATH","")))
+        combat_worker = asyncio.create_task(app.state.hub.combat_loop()) if dream and dream.combat_enabled else None
         try:
             yield
         finally:
+            if combat_worker:
+                combat_worker.cancel()
+                await asyncio.gather(combat_worker,return_exceptions=True)
             if dream:
                 tasks = [t for t in (dream.worker,dream.hint_task) if t]
                 for task in tasks:

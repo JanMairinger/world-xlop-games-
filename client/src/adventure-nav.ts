@@ -1,7 +1,7 @@
-import type { DreamState, Point, Region } from './protocol';
+import type { DreamCombatState, DreamState, Point, Region } from './protocol';
 
 export type AdventureTarget = Point & {id:string; label:string; detail?:string; icon:string;
-  kind:'witness'|'gate'|'entry'|'exit'|'finale'; status:'missing'|'found'|'locked'|'ready'|'complete'};
+  kind:'witness'|'gate'|'entry'|'exit'|'finale'|'treasure'; status:'missing'|'found'|'locked'|'ready'|'complete'};
 export type AdventureModel = {scope:string; title:string; stage:string; found:number; total:number;
   bounds?:Point & {width:number;height:number}; targets:AdventureTarget[]; recommended?:string};
 export const MOB_ICON = {ghost:'☾',fairy:'✦',animal:'◆'} as const;
@@ -23,7 +23,7 @@ export function facingName(angle:number) {
   return d<0 ? 'Vlevo vpřed' : 'Vpravo vpřed';
 }
 
-export function dreamAdventure(dream?:DreamState): AdventureModel | undefined {
+export function dreamAdventure(dream?:DreamState,combat?:DreamCombatState): AdventureModel | undefined {
   if (!dream) return undefined;
   const core={title:dream.title, found:dream.clues.length,total:3};
   if (!dream.inside) return {...core,scope:'dream:village',stage:'Vstup do Snění u vesnické cedule.',
@@ -37,10 +37,13 @@ export function dreamAdventure(dream?:DreamState): AdventureModel | undefined {
   targets.push({...dream.exit,id:'exit',label:'Návrat do Gemma Village',icon:'↩',kind:'exit',status:'ready'});
   if (dream.open) targets.push({...dream.finale,id:'finale',label:'Závěr příběhu',icon:'✧',kind:'finale',
     status:dream.done?'complete':'ready'});
-  const stage = dream.done?'Příběh je dokončený. Vrať se k průchodu.':dream.open?'Projdi bránou k závěru příběhu.':
+  const treasure=combat?.phase==='treasure'&&dream.open;
+  if (treasure) targets.push({...combat!.chest,id:'treasure',label:'Věžní poklad',icon:'◆',kind:'treasure',
+    detail:'U paty severovýchodní věže',status:'ready'});
+  const stage = treasure?'Všech deset strážců padlo. Otevři věžní truhlu.':dream.done?'Příběh je dokončený. Vrať se k průchodu.':dream.open?'Projdi bránou k závěru příběhu.':
     clues.size===3?'Vrať se k bráně a vyřeš runy.':'Najdi svědky a získej jejich stopy.';
   return {...core,scope:'dream:'+dream.area.x+':'+dream.area.y+':'+dream.title,
-    stage,bounds:dream.area,targets,recommended:dream.done?'exit':dream.open?'finale':clues.size===3?'gate':undefined};
+    stage,bounds:dream.area,targets,recommended:treasure?'treasure':dream.done?'exit':dream.open?'finale':clues.size===3?'gate':undefined};
 }
 
 export function recommendedTarget(model:AdventureModel,at?:Point) {

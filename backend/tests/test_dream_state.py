@@ -241,3 +241,54 @@ def test_castle_stream_crosses_only_its_own_seams_with_bounded_mesh_packets():
     assert all(len(m["region"]["heights"])==8 for m in sent)
     stream.sync(peer)
     assert len(sent)==9  # no unchanged packets on stream sync
+
+
+def test_combat_opt_in_migration_preserves_existing_story_and_private_claim(database,monkeypatch):
+    from world.dream_combat import CombatEncounter, FULL_MASK
+    store,_=database
+
+    async def verify():
+        identity=await prepare(store)
+        await GenesisState(store,identity).initialize("fixture")
+        infinite=InfiniteState(store,identity,Infinite("combat-save"))
+        await infinite.initialize()
+        monkeypatch.setenv("WORLD_DREAM_COMBAT","0")
+        original=DreamState(infinite)
+        await original.initialize()
+        assert await original.publish(BLUEPRINT,SEED,"operator_blueprint")
+        async with await store.connect() as conn:
+            a,b=[Player(await human(conn,identity.world_id),"Fixture",*original.land.exit,"human") for _ in range(2)]
+        await original.save(a,DreamProgress(7,True,True))
+        await original.save(b,DreamProgress(3,False,False))
+
+        monkeypatch.setenv("WORLD_DREAM_COMBAT","1")
+        royal=DreamState(infinite)
+        await royal.initialize()
+        assert raster_digest(original.land)==raster_digest(royal.land)
+        assert await royal.combat_progress(a)==(0,False)
+        partial=CombatEncounter(royal.land,defeated=1022)
+        assert partial.kills==9 and not partial.claim(*partial.chest)
+        assert await royal.save_combat(a,partial)
+        assert not await royal.save_combat(b,partial)
+        assert await royal.combat_progress(b)==(0,False)
+        # Re-running setup or rolling back to the old flag has no side effects.
+        royal=DreamState(infinite)
+        await royal.initialize()
+        defeated, claimed=await royal.combat_progress(a)
+        assert (defeated,claimed)==(1022,False)
+        protected=CombatEncounter(royal.land,claimed=claimed,defeated=defeated)
+        assert [enemy.id for enemy in protected.enemies]==[1] and not protected.claim(*protected.chest)
+        assert await royal.progress(a)==DreamProgress(7,True,True)
+        assert await royal.progress(b)==DreamProgress(3,False,False)
+        final=CombatEncounter(royal.land,defeated=FULL_MASK)
+        assert final.claim(*final.chest)
+        assert await royal.save_combat(a,final)
+        assert await royal.save_combat(a,final)
+        assert not await royal.save_combat(a,partial)   # monotonic even for stale writers
+        restored=DreamState(infinite)
+        await restored.initialize()
+        assert await restored.combat_progress(a)==(FULL_MASK,True)
+        assert await restored.combat_progress(b)==(0,False)
+        assert await restored.progress(a)==DreamProgress(7,True,True)
+
+    asyncio.run(verify())
