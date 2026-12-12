@@ -9,6 +9,7 @@ class Element {
   textContent = '';
   updates = 0;
   setAttribute() {}
+  addEventListener() {}
   append(node) { this.children.push(node); }
   querySelector(selector) {
     if (!this.nodes.has(selector)) this.nodes.set(selector, new Element());
@@ -86,4 +87,21 @@ test('Chest is actionable only at orthogonal reach and claimed HUD releases Acti
   hud.apply(undefined);
   assert.equal(box.hidden, true);
   assert.equal(contents('feedback').textContent, '');
+});
+
+test('engine loadout switches by key, key F is contextual and accepted hits drive animation', t => {
+  const {hud, sent, contents, swings} = setup(t);
+  const loadout = {weapon:'sword',ammo:12,reserve:72,reloading:false,guarding:false};
+  hud.apply({...start,loadout});
+  assert.equal(hud.key('Digit2'),true);
+  assert.equal(hud.key('KeyF'),true);
+  assert.deepEqual(sent,[{type:'dream_equip',weapon:'auto'},{type:'dream_guard'}]);
+  hud.apply({...start,loadout:{...loadout,weapon:'auto',ammo:8},event:'equip',seq:1});
+  assert.equal(hud.key('KeyF'),true);
+  assert.deepEqual(sent.at(-1),{type:'dream_reload'});
+  assert.equal(contents('loadout').textContent,'8/12 · rezerva 72');
+  hud.apply({...start,loadout:{...loadout,weapon:'auto',ammo:7},event:'hit',seq:2});
+  assert.equal(swings(),1);
+  hud.apply({...start,loadout:{...loadout,weapon:'auto',ammo:7},event:'hit',seq:2});
+  assert.equal(swings(),1);
 });

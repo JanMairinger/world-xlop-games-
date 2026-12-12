@@ -51,6 +51,7 @@ class DreamState:
         self.land = None
         self.resolved = False
         self.combat_enabled = os.getenv("WORLD_DREAM_COMBAT") == "1"
+        self.combat_engine = self.combat_enabled and os.getenv("WORLD_COMBAT_ENGINE") == "1"
         self.author_url = os.getenv("WORLD_DREAM_OLLAMA_URL","")
         self.hint_url = os.getenv("WORLD_DREAM_HINT_OLLAMA_URL","")
         self.model = "gemma4:e2b"

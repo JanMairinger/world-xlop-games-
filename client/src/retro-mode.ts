@@ -83,7 +83,7 @@ export function mountRetro(options: {
         lastCompass = cardinal;
       }
     } catch { abort('3D přestalo vykreslovat. Pokračuješ ve 2D.'); return; }
-    if (previous) queue();
+    if (previous || renderer.combatMotion()) queue();
   }
 
   function stopLook() {

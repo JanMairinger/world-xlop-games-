@@ -4,8 +4,8 @@ from itertools import permutations
 import pytest
 
 from test_dream_blueprint import BLUEPRINT
-from world.dream_combat import (FULL_MASK, PLAYER_HP, SWORD_COOLDOWN, TOTAL, CombatEncounter,
-                                inside_castle)
+from world.combat_engine import FULL_MASK, PLAYER_HP, SWORD_COOLDOWN, TOTAL
+from world.dream_combat import CombatEncounter, inside_castle
 from world.dream_land import EXIT, SLOTS, STEPS, TERRACE, WALK, compile_land, reachable
 
 
@@ -150,3 +150,64 @@ def test_active_zombies_can_be_fought_and_chest_reached_from_inner_gate(castle):
         if encounter.claim(*player):
             break
     assert encounter.claimed
+
+
+def test_engine_weapons_reload_projectiles_and_wall_authority(castle):
+    from world.combat_engine import MAGAZINE, RESERVE
+
+    e = CombatEncounter(castle, engine=True)
+    x,y = castle.point((31,35))
+    mob = e.enemies[0]
+    mob.pos = (x,y-3)
+    for other in e.enemies[1:]:
+        other.pos = castle.point((42,16))
+    assert e.strike(x,y,0.,"up") == "miss"  # outside sword range
+    assert e.arm("auto")
+    assert e.strike(x,y,1.) == "unavailable"
+    assert e.strike(x,y,1.,"up") == "hit" and mob.pose == "hit"
+    assert e.ammo == MAGAZINE-1
+    assert e.arm("photon")
+    assert e.strike(x,y,1.1,"up") == "cooldown"  # weapon swap cannot bypass cadence
+    assert e.strike(x,y,2.,"up") == "kill"
+    assert e.snapshot(x,y)["trail"] == [{"x":x,"y":y-i} for i in range(1,4)]
+    assert not e.guard(3.) and not e.reload(3.)
+    column = next(c for c in range(18,45) if castle.tiles[29][c] not in WALK
+                  and castle.tiles[30][c] in WALK and castle.tiles[28][c] in WALK)
+    e.enemies[0].pos = castle.point((column,28))
+    assert e.strike(*castle.point((column,30)),3.,"up") == "miss"
+    assert e.trail == []  # the very first blocked tile terminates the trace
+    assert e.arm("auto") and e.ammo == MAGAZINE-1
+    e.ammo = 1
+    assert e.strike(x,y,4.,"up") == "miss"
+    assert e.strike(x,y,4.5,"up") == "empty"
+    assert e.reload(5.) and not e.reload(5.1)
+    assert e.strike(x,y,5.5,"up") == "cooldown"
+    e.tick(x,y,6.)
+    assert (e.ammo,e.reserve) == (MAGAZINE,RESERVE-MAGAZINE)
+    assert e.snapshot(x,y)["loadout"] == dict(weapon="auto",ammo=MAGAZINE,reserve=RESERVE-MAGAZINE,
+                                               reloading=False,guarding=False)
+
+
+def test_engine_guard_parry_and_named_poses(castle):
+    encounter = CombatEncounter(castle, defeated=FULL_MASK ^ (1 << 2), engine=True)
+    mob = encounter.enemies[0]
+    x,y = mob.pos
+    player = next((x+dx,y+dy) for dx,dy in STEPS if inside_castle(castle,x+dx,y+dy))
+    encounter.tick(*player,1.)
+    assert mob.pose in ("windup","guard")
+    mob.pose, mob.guard_until = "guard",1.55
+    assert encounter.strike(*player,1.2) == "blocked" and mob.hp == 2
+    assert encounter.guard(1.7)
+    assert not encounter.guard(1.75)
+    assert encounter.strike(*player,2.2) == "cooldown"
+    assert encounter.tick(*player,2.2)
+    assert encounter.hp == PLAYER_HP and encounter.event == "parry" and mob.pose == "attack"
+    assert encounter.strike(*player,2.3) == "hit" and mob.pose == "hit"
+    assert encounter.strike(*player,2.7) == "kill"
+    assert encounter.kills == TOTAL
+    assert encounter.claim(*encounter.chest)
+    restored = CombatEncounter(castle,defeated=encounter.defeated,claimed=True,engine=True)
+    assert not restored.enemies and not restored.claim(*restored.chest)
+    # A legacy socket still receives its original wire format.
+    raw = CombatEncounter(castle).snapshot(*encounter.chest)
+    assert "loadout" not in raw and not any("pose" in q for q in raw["enemies"])

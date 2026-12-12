@@ -3,7 +3,7 @@ import { dreamMarkers, dreamWall, paintDreamIcon, type DreamMarker } from './dre
 import { castlePaving, castleSkyline, castleTile, type CastleEmit, type CastleLayout } from './castle-modules';
 import { ROYAL_ATLAS, ROYAL_TEXTURES, paintRoyalSky, paintRoyalTile } from './royal-atlas';
 import { royalRoad, oldApproach } from './royal-road';
-import { COMBAT_TEXTURES, makeCombatSword, paintCombatTile } from './combat-art';
+import { COMBAT_TEXTURES, guardTexture, makeCombatSword, paintCombatTile } from './combat-art';
 import { worldGates } from './gates';
 import type { BuildingKind, Civilization, DreamActorKind, DreamCombatState, DreamState, ObjectKind, Player, Point, Region, World } from './protocol';
 import { bufferSize, clipDepth, pitchBasis, settings, type Quality } from './retro-model';
@@ -15,7 +15,7 @@ const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree
   'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss',
   'forest','meadow','gravel','marsh','sand','snow','mystic','snowtree','fog','return',
   'spring','bloom','pebble','seed','quest','crest',...ROYAL_TEXTURES,...COMBAT_TEXTURES] as const;
-// 8 columns × 6 material rows; a small horizon texture shares the same sampler.
+// 8 columns × 7 material rows; a small horizon texture shares the same sampler.
 const atlasWidth = ROYAL_ATLAS.width;
 if (Math.ceil(textureNames.length/8)*cell>ROYAL_ATLAS.skyTop) throw Error('Castle atlas capacity');
 type Texture = typeof textureNames[number] | DreamActorKind;
@@ -558,6 +558,8 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
   let overlays = new Map<string, Feature[]>();
   let dream: DreamState | undefined, dreamArea = '';
   let combat: DreamCombatState | undefined, sword: ReturnType<typeof makeCombatSword> | undefined;
+  let bolt: { points: readonly Point[]; start: number } | undefined;
+  let guardSlides = new Map<number, {from: Point; start:number}>();
   let markers = new Map<string, DreamMarker[]>();
   let uploads = 0, meshBytes = 0, evictions = 0;
   function invalidate(keys: Iterable<string>) {
@@ -630,7 +632,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     gl.bindBuffer(gl.ARRAY_BUFFER,sky);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(screen.data),gl.STATIC_DRAW);
     let skylineCount=0;
-    const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 12));
+    const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 14));
     const dst = { data: dynamic, offset: 0 };
     gl.bindBuffer(gl.ARRAY_BUFFER, actors);
     gl.bufferData(gl.ARRAY_BUFFER, dynamic.byteLength, gl.DYNAMIC_DRAW);
@@ -676,11 +678,28 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
       },
       setCombat(next?: DreamCombatState) {
         if (next === combat) return;
+        const now=performance.now();
+        if (!next) { bolt=undefined; guardSlides.clear(); }
+        else if (next.loadout) {
+          const prior=new Map(combat?.enemies.map(e=>[e.id,e]));
+          const active=new Map<number,{from:Point;start:number}>();
+          for (const e of next.enemies) {
+            const old=prior.get(e.id), slide=guardSlides.get(e.id);
+            if (old && Math.abs(old.x-e.x)+Math.abs(old.y-e.y)===1)
+              active.set(e.id,{from:old,start:now});
+            else if (slide && now-slide.start<210) active.set(e.id,slide);
+          }
+          guardSlides=active;
+          if (next.trail?.length && next.seq!==combat?.seq) bolt={points:next.trail,start:now};
+        }
         combat=next; actorsDirty=true;
         if (next && !sword) sword=makeCombatSword(parent);
-        sword?.show(!!next);
+        sword?.equip(next?.loadout?.weapon ?? 'sword');
+        sword?.guard(!!next?.loadout?.guarding);
+        sword?.show(!!next && (!next.loadout || next.phase==='fight'));
       },
       swingCombat() { if (combat?.phase==='fight') sword?.swing(); },
+      combatMotion() { return !!bolt || guardSlides.size>0; },
       setDream(next?: DreamState) {
         const layout = castleLayout(next);
         const area = next?.inside ? next.area.x+':'+next.area.y+':'+(layout?.style ?? '') : '';
@@ -724,7 +743,8 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           gl!.uniform2f(clip, ...clipDepth(cap.distance));
         }
         const layout = castleLayout(dream);
-        if (actorsDirty || previousPlayers !== players || previousQuality !== quality ||
+        const combatTime=performance.now();
+        if (actorsDirty || bolt || guardSlides.size || previousPlayers !== players || previousQuality !== quality ||
             previousX !== Math.round(position.x) || previousY !== Math.round(position.y)) {
           actorsDirty = false; previousPlayers = players; previousQuality = quality;
           previousX = Math.round(position.x); previousY = Math.round(position.y);
@@ -747,9 +767,27 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
             for (const mob of combat.enemies.slice(0,10)) {
               if (mob.hp<=0 || !terrain.sample(mob.x,mob.y) ||
                   (mob.x-position.x)**2+(mob.y-position.y)**2>cap.distance**2) continue;
-              actorSprite(dst,mob.x+.5,mob.y+.5,1.14,mob.hp===1?'zombieWounded':'zombie',
-                terrain.elevation(mob.x,mob.y));
+              const slide=guardSlides.get(mob.id);
+              const t=slide?Math.min(1,(combatTime-slide.start)/210):1;
+              if (slide && t===1) guardSlides.delete(mob.id);
+              const dx=slide?(slide.from.x-mob.x)*(1-t):0, dz=slide?(slide.from.y-mob.y)*(1-t):0;
+              const floor=terrain.elevation(mob.x,mob.y);
+              const height=slide ? floor+(terrain.elevation(slide.from.x,slide.from.y)-floor)*(1-t) : floor;
+              actorSprite(dst,mob.x+.5+dx,mob.y+.5+dz,1.14,
+                mob.pose?guardTexture(mob.pose,mob.x,mob.y):mob.hp===1?'zombieWounded':'zombie',height);
               drawnEnemies++;
+            }
+            for (const [id,slide] of guardSlides) if (combatTime-slide.start>=210) guardSlides.delete(id);
+            if (bolt) {
+              const t=(combatTime-bolt.start)/190;
+              if (t>=1) bolt=undefined;
+              else for (let streak=0; streak<2; streak++) {
+                const f=Math.max(0,Math.min(bolt.points.length-1, t*bolt.points.length-streak*.65));
+                const a=bolt.points[Math.floor(f)], b=bolt.points[Math.ceil(f)], blend=f%1;
+                if (terrain.sample(a.x,a.y))
+                  actorSprite(dst,a.x+.5+(b.x-a.x)*blend,a.y+.5+(b.y-a.y)*blend,
+                    streak?.23:.38,'photonBolt',terrain.elevation(a.x,a.y)+.68);
+              }
             }
             const p=combat.chest, sample=terrain.sample(p.x,p.y);
             if (sample && (p.x-position.x)**2+(p.y-position.y)**2<=cap.distance**2) {

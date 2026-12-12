@@ -98,6 +98,7 @@ let heldDirection: LocalDirection | undefined;
 const heldKeys = new Map<string, LocalDirection>();
 const gameMode = mountGameMode({
   canvas: gameCanvas, stop: stopMoving, action: modeAction,
+  startFire: () => combat.startFire(), stopFire: () => combat.stopFire(),
   unlockLook: () => retro.unlock(), suspendLook: () => retro.suspend(),
   steer(direction) { if (direction) makeHold(direction); else stopHold(); },
 });
@@ -147,14 +148,17 @@ function paintAdventure() {
   node('[data-testid=open-overview]').textContent=view?.bounds ? 'Mapa Snění' : 'Přehled světa';
 }
 
-const combat = mountCombat(gameCanvas,{send,swing:retro.swingCombat,changed:refreshModeAction});
+let facing2D: LocalDirection = 'up';
+const combat = mountCombat(gameCanvas,{send,swing:retro.swingCombat,changed:refreshModeAction,
+  canFire: () => !document.hidden && !gameMode.blocksMove() && !document.querySelector('dialog[open]'),
+  facing: () => retro.active() ? retro.move('up') : facing2D});
 function applyCombat(next?: DreamCombatState) {
   const prev=combatState?.phase;
   combatState=next;
   if (prev!==next?.phase && (prev==='treasure'||next?.phase==='treasure')) paintAdventure();
   // Combat and its HUD are always private to the controlled player.
   const visible=following ? undefined : next;
-  combat.apply(visible); board?.setCombat(visible); retro.setCombat(visible);
+  board?.setCombat(visible); retro.setCombat(visible); combat.apply(visible);
 }
 const explorer = mountExplorer(send, p => { board?.setQuest(p); retro.setQuest(p); },
   () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
@@ -632,7 +636,7 @@ function connect() {
       landing.hidden = true;
       notice();
       setStatus('online');
-      if (packet.dreamCombat) send({type:'dream_combat_enable'});
+      if (packet.dreamCombat) send({type:'dream_combat_enable',...(packet.combatEngine?{engine:true}:{})});
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'dream') {
       if (state === 'online') { dream.apply(packet); applyAdventure(packet); board?.setDream(packet); retro.setDream(packet); updateRegionUI(); }
@@ -779,7 +783,8 @@ function step(direction: LocalDirection) {
   if (walk.awaiting || walk.remaining(now) > 0) return;
   const me = currentPlayers.find(player => player.id === self);
   if (!me) return;
-  const position = steps[retro.move(direction)];
+  facing2D = retro.move(direction);
+  const position = steps[facing2D];
   if (send({ type: 'move', dx: position.x, dy: position.y })) {
     walk.sent(now, me);
     if (following) setFollowing('');
@@ -820,6 +825,7 @@ function stopHold() {
   holdTimer = 0;
 }
 function stopMoving() {
+  combat.stopFire();
   stopHold();
   heldKeys.clear();
   gameMode.stopJoystick();
@@ -832,6 +838,13 @@ window.addEventListener('blur', stopMoving);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopMoving(); });
 window.addEventListener('keydown', event => {
   if (event.defaultPrevented) return;
+  if (state==='online' && !gameMode.blocksMove() && !document.querySelector('dialog[open]') &&
+      !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      !(event.target as HTMLElement|null)?.matches('input, textarea, select, [contenteditable=true]')) {
+    if (combat.key(event.code) || event.code==='KeyE' && combat.startFire()) {
+      event.preventDefault(); return;
+    }
+  }
   if (retro.beforeKey(event, gameMode.active())) { event.preventDefault(); return; }
   if (event.code==='KeyE' && !gameMode.active() && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey &&
       !document.querySelector('dialog[open]') && !(event.target as HTMLElement|null)?.matches('input, textarea, select, [contenteditable=true]')) {
@@ -849,6 +862,7 @@ window.addEventListener('keydown', event => {
   makeHold(direction);
 });
 window.addEventListener('keyup', event => {
+  if (event.code==='KeyE') combat.stopFire();
   if (!heldKeys.has(event.code)) return;
   const last = [...heldKeys.keys()].at(-1);
   heldKeys.delete(event.code);
