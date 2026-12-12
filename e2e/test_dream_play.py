@@ -147,6 +147,8 @@ class DreamEngineAcceptance(unittest.TestCase):
             view = a.button(RETRO)
             expect(view).to_have_attribute("data-retro-castle-skyline","1")
             expect(view).to_have_attribute("data-retro-pending","0")
+            expect(view).to_have_attribute("data-retro-royal-sky","1")
+            self.assertLessEqual(int(view.get_attribute("data-retro-royal-lod-bytes")), 64*1024)
             floor = float(view.get_attribute("data-retro-floor"))
             self.assertEqual(view.evaluate("c => [c.width,c.height]"),[640,296])
             heights = [r["region"]["heights"] for r in a.packets if r["type"]=="region" and "heights" in r["region"]]
@@ -168,10 +170,42 @@ class DreamEngineAcceptance(unittest.TestCase):
             touches(cdp,"touchStart",(640,159))
             touches(cdp,"touchMove",(645,134))
             expect(view).not_to_have_attribute("data-retro-pitch","0")
-            touches(cdp,"touchEnd")
+            touches(cdp,"touchCancel")
             self.assertEqual(len(a.outgoing),count)
             self.assertLessEqual(int(view.get_attribute("data-retro-meshes")),32)
             expect(view).to_be_visible()
+            # Follow the full scenic lane's real signed cardinal steps in the
+            # same 3D mobile session. The witness lane and old path stay legal.
+            tile=pos(a.page)
+            ox,oy=point(pa["area"])
+            stubs=((31,54),(26,54),(26,51),(23,51),(23,47),
+                   (26,47),(26,42),(31,42),(31,39))
+            scenic=[]
+            for lx,lz in stubs:
+                x,y=ox+lx,oy+lz
+                while tile != (x,y):
+                    u,v=tile
+                    if u!=x:
+                        k,d=("ArrowRight",1) if u<x else ("ArrowLeft",-1)
+                        tile=u+d,v
+                    else:
+                        k,d=("ArrowDown",1) if v<y else ("ArrowUp",-1)
+                        tile=u,v+d
+                    scenic.append((k,*tile))
+            a.page.locator("#game-canvas").focus()
+            a.page.keyboard.press("Home")
+            a.page.wait_for_timeout(265)
+            for key,x,y in scenic:
+                try:
+                    self.assertTrue(step(a.page,a.sockets[-1],a.actor,key,(x,y),retry=True))
+                except Exception:
+                    print("Royal scenic route:", {"position":pos(a.page),"target":[x,y],"key":key,
+                          "outgoing":a.outgoing[-3:],"pending":view.get_attribute("data-retro-pending")},flush=True)
+                    raise
+            self.assertGreater(float(view.get_attribute("data-retro-floor")),floor+1.6)
+            a.page.keyboard.press("PageUp")
+            a.page.keyboard.press("PageUp")
+            a.page.screenshot(path=OUT/"royal-mobile-scenic-gate.png",animations="disabled")
 
     def test_authored_fixture_to_3d_completion_private_progress_and_restart(self):
         from world.dream_land import compile_land

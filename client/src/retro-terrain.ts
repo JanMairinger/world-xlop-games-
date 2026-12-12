@@ -102,7 +102,7 @@ export function nearbyChunks(terrain: RetroTerrain, position: Point, heading: nu
   const ox = position.x+.5, oy = position.y+.5;
   const sin = Math.sin(heading), cos = Math.cos(heading);
   const tilt = Math.sin(pitch), level = Math.cos(pitch);
-  const radius = tall ? 12 : 6, slope = aspect / 1.47;
+  const radius = tall ? 16 : 6, slope = aspect / 1.47;
   const side = radius * Math.hypot(1, slope);
   const candidates: (ChunkPoint & { distance: number })[] = [];
   for (let y = Math.floor((oy-far)/CHUNK); y <= Math.floor((oy+far)/CHUNK); y++) {
@@ -112,7 +112,7 @@ export function nearbyChunks(terrain: RetroTerrain, position: Point, heading: nu
       const dx = (x+.5)*CHUNK-ox, dy = (y+.5)*CHUNK-oy;
       const distance = dx*dx + dy*dy;
       if (distance > (far+radius)**2) continue;
-      const depth = (dx*sin-dy*cos)*level + (tall ? 8-eyeHeight : .25)*tilt;
+      const depth = (dx*sin-dy*cos)*level + (tall ? 14-eyeHeight : .25)*tilt;
       if (depth < -radius || depth > far+radius || Math.abs(dx*cos+dy*sin) > depth*slope+side) continue;
       candidates.push({x,y,key,distance});
     }
