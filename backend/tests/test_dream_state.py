@@ -293,3 +293,91 @@ def test_combat_opt_in_migration_preserves_existing_story_and_private_claim(data
         assert await restored.progress(a)==DreamProgress(7,True,True)
 
     asyncio.run(verify())
+
+
+def test_training_is_private_and_never_writes_combat_progress(database,monkeypatch):
+    from world.app import Hub, Peer
+    from world.combat_engine import FULL_MASK
+    from world.dream_combat import CombatEncounter
+    store,_=database
+
+    async def verify():
+        identity=await prepare(store)
+        await GenesisState(store,identity).initialize("fixture")
+        infinite=InfiniteState(store,identity,Infinite("training"))
+        await infinite.initialize()
+        monkeypatch.setenv("WORLD_DREAM_COMBAT","1")
+        monkeypatch.setenv("WORLD_COMBAT_ENGINE","1")
+        dream=DreamState(infinite)
+        await dream.initialize()
+        assert await dream.publish(BLUEPRINT,SEED,"operator_blueprint")
+        center=dream.land.point((31,35))
+        async with await store.connect() as conn:
+            a,b=[Player(await human(conn,identity.world_id),"Fixture",*center,"human") for _ in range(2)]
+        finished, opened = DreamProgress(7,True,True), DreamProgress(7,True,False)
+        await dream.save(a,finished)
+        await dream.save(b,opened)
+        original=CombatEncounter(dream.land,defeated=FULL_MASK)
+        assert original.claim(*original.chest)
+        assert await dream.save_combat(a,original)
+        t=[0.]
+        hub=Hub(None,store,lambda:t[0],dream=dream)
+        flags=dict(dream=True,dream_combat=True,combat_engine=True,combat_training=True)
+        pa,pb=Peer(player=a,dream_progress=finished,**flags),Peer(player=b,dream_progress=opened,**flags)
+        await hub.sync_combat(pa)
+        await hub.sync_combat(pb)
+        assert pa.messages.get_nowait()["training"]=="ready"
+        assert "training" not in pb.messages.get_nowait()
+        start={"type":"dream_training_start","confirmed":True}
+        await hub.dispatch(pb,start)
+        assert pb.messages.get_nowait()["code"]=="dream_combat_training"
+        await hub.dispatch(pa,{"type":"dream_training_start","confirmed":False})
+        assert pa.messages.get_nowait()["code"]=="dream_combat_training"
+        assert pa.training is None
+        await hub.dispatch(pa,start)
+        encounter=pa.training
+        assert pa.messages.get_nowait()["training"]=="active"
+        assert pb.messages.empty() and pb.training is None
+
+        # Use the normal combat dispatch for all defeats and the denied claim.
+        for enemy in tuple(encounter.enemies):
+            enemy.pos=center
+            for _ in range(2):
+                t[0]+=1.
+                await hub.dispatch(pa,{"type":"dream_strike"})
+                last=pa.messages.get_nowait()
+        assert last["training"]=="complete" and last["kills"]==10
+        assert pa not in hub.combat_active
+        await hub.dispatch(pa,{"type":"dream_claim"})
+        assert pa.messages.get_nowait()["code"]=="dream_combat_training"
+        assert await dream.combat_progress(a)==(FULL_MASK,True)
+        await hub.dispatch(pa,start)
+        again=pa.training
+        assert again is not encounter and again.kills==0
+        pa.messages.get_nowait()
+        await hub.dispatch(pa,start)
+        assert pa.training is again and pa.messages.empty()
+        await hub.dispatch(pa,{"type":"dream_training_stop"})
+        assert pa.messages.get_nowait()["training"]=="ready"
+        assert pa.training is None and pa.combat.claimed and pa.combat.kills==10
+
+        await hub.dispatch(pa,start)
+        pa.messages.get_nowait()
+        pa.player=Player(a.id,a.nickname,*dream.land.exit,a.kind)
+        await hub.sync_combat(pa)
+        assert pa.messages.get_nowait()["type"]=="dream_combat_idle"
+        assert pa.training is None and pa.combat is None and pa not in hub.combat_active
+        await hub.dispatch(pa,start)
+        assert pa.messages.get_nowait()["code"]=="dream_combat_training"
+        assert pb.messages.empty()
+        after=DreamState(infinite)
+        await after.initialize()
+        assert await after.progress(a)==finished and await after.progress(b)==opened
+        assert await after.combat_progress(a)==(FULL_MASK,True)
+        assert await after.combat_progress(b)==(0,False)
+        assert raster_digest(after.land)==raster_digest(dream.land)
+        legacy=Peer(player=a,dream_progress=finished,combat_engine=True,dream=True,dream_combat=True)
+        await hub.sync_combat(legacy)
+        assert "training" not in legacy.messages.get_nowait()
+
+    asyncio.run(verify())

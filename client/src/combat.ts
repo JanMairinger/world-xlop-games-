@@ -2,7 +2,8 @@ import { combatWeapons, type CombatWeapon, type DreamCombatEvent, type DreamComb
 import { combatAudio } from './combat-audio.ts';
 
 type CombatOptions = {
-  send: (packet: object) => void;
+  send: (packet: object) => boolean | void;
+  confirmTraining?: () => boolean;
   swing: () => void;
   canFire?: () => boolean;
   facing?: () => 'up'|'down'|'left'|'right';
@@ -46,6 +47,9 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
       </div>
       <span data-testid="combat-loadout"></span>
     </div>
+    <div class="combat-training" data-testid="combat-training-controls" hidden>
+      <button type="button" data-testid="combat-training"></button>
+    </div>
     <p class="combat-objective" data-testid="combat-objective"></p>
     <p class="combat-feedback" data-testid="combat-feedback" role="status" aria-atomic="true"></p>`;
   host.append(box);
@@ -54,6 +58,8 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
   const kills = box.querySelector<HTMLElement>('[data-testid=combat-kills]')!;
   const objective = box.querySelector<HTMLElement>('[data-testid=combat-objective]')!;
   const status = box.querySelector<HTMLElement>('[data-testid=combat-feedback]')!;
+  const trainingControls=box.querySelector<HTMLElement>('[data-testid=combat-training-controls]')!;
+  const training=box.querySelector<HTMLButtonElement>('[data-testid=combat-training]')!;
   const toolbar=box.querySelector<HTMLElement>('[data-testid=combat-toolbar]')!;
   const loadout=box.querySelector<HTMLElement>('[data-testid=combat-loadout]')!;
   const enemyLabel=box.querySelector<HTMLElement>('[data-testid=combat-enemy-label]')!;
@@ -91,6 +97,17 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
     mute.setAttribute('aria-label',muted?'Zapnout zvuk':'Ztlumit zvuk');
   });
 
+  function useTraining() {
+    if (!state?.training) return false;
+    if (state.training==='active') {
+      stopFire();
+      return options.send({type:'dream_training_stop'})!==false;
+    }
+    if (!options.confirmTraining?.()) return false;
+    return options.send({type:'dream_training_start',confirmed:true})!==false;
+  }
+  training.addEventListener('click',useTraining);
+
   function canClaim() {
     return state?.phase === 'treasure' && !!player &&
       Math.abs(player.x - state.chest.x) + Math.abs(player.y - state.chest.y) <= 1;
@@ -121,7 +138,7 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
   }
 
   return {
-    nearby, stopFire,
+    nearby, stopFire, useTraining,
     startFire() {
       if (state?.phase!=='fight' || state.loadout?.weapon!=='auto' || options.canFire?.()===false) return false;
       if (fireTimer===undefined) {
@@ -145,7 +162,16 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
     apply(next?: DreamCombatState) {
       const previousPhase = state?.phase, previousWeapon=state?.loadout?.weapon;
       const wasNear = canClaim();
+      const lastTraining=state?.training;
       state = next;
+      trainingControls.hidden=!next?.training;
+      if (next?.training) setText(training,next.training==='active'?'Ukončit trénink':
+        next.training==='complete'?'Znovu bojovat':'Tréninková aréna');
+      if (lastTraining!==next?.training && !(lastTraining==='active' && next?.training==='complete')) {
+        lastEvent=undefined;
+        setText(status,'');
+        delete box.dataset.event;
+      }
       box.hidden = !next;
       toolbar.hidden = !next?.loadout || next.phase!=='fight';
       if (next?.phase!=='fight' || next.loadout?.weapon!=='auto' || !next.loadout.ammo) stopFire();
@@ -155,6 +181,8 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
         delete box.dataset.event;
       } else {
         box.dataset.phase = next.phase;
+        if (next.training) box.dataset.training=next.training;
+        else delete box.dataset.training;
         setText(hp, `${next.hp}/${maxHp}`);
         setText(kills, `${next.kills}/${next.total}`);
         const kit=next.loadout;
@@ -165,7 +193,9 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
           setText(alt,kit.weapon==='sword'?'Kryt':kit.reloading?'Přebíjím…':'Přebít');
           setText(loadout,kit.weapon==='auto'?`${kit.ammo}/12 · rezerva ${kit.reserve}`:weaponNames[kit.weapon]);
         }
-        setText(objective, next.phase === 'fight' ? (kit?'Poraz deset hradních strážců.':'Poraz v hradu 10 zombíků.') :
+        setText(objective,next.training==='active'?'Trénink: poraz deset strážců. Bez odměny.':
+          next.training==='ready'?'Relikvii máš. Trénink je volitelný.':
+          next.phase === 'fight' ? (kit?'Poraz deset hradních strážců.':'Poraz v hradu 10 zombíků.') :
           next.phase === 'treasure' ? 'Najdi truhlu ve věži.' : (next.message || 'Poklad získán!'));
         const signature = next.event ? `${next.seq ?? next.kills}:${next.event}` : undefined;
         if (signature !== undefined && signature !== lastEvent) {
@@ -178,7 +208,8 @@ export function mountCombat(host: HTMLElement, options: CombatOptions) {
           if (kit && (event==='reload'||event==='loaded')) audio.play('reload');
           const message = kit && event==='kill' ? 'Strážce poražen.' :
             kit && event==='miss' ? 'Mimo. Namiř na strážce.' :
-            kit && event==='hurt' ? 'Strážce tě zasáhl.' : feedback[event];
+            kit && event==='hurt' ? 'Strážce tě zasáhl.' :
+            next.training==='active' && event==='ko' ? 'Stráž se obnovila. Pokračuješ na místě.' : feedback[event];
           // Repeated strikes with the same result are still discrete events.
           status.replaceChildren(document.createTextNode(message));
         }

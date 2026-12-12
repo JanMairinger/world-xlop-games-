@@ -134,7 +134,7 @@ const adventureMap = mountAdventureMap({
   },
 });
 const dream = mountDream(send, stopForOverlay, () => gameCanvas.focus({ preventScroll: true }), refreshModeAction,
-  {choose:adventureNav.choose,selected:adventureNav.selected,openMap:adventureMap.open});
+  {choose:adventureNav.choose,selected:adventureNav.selected,openMap:adventureMap.open}, () => combat.useTraining());
 let dreamState: Parameters<typeof dreamAdventure>[0];
 let combatState: DreamCombatState | undefined;
 function applyAdventure(packet?: Parameters<typeof dreamAdventure>[0]) {
@@ -150,6 +150,7 @@ function paintAdventure() {
 
 let facing2D: LocalDirection = 'up';
 const combat = mountCombat(gameCanvas,{send,swing:retro.swingCombat,changed:refreshModeAction,
+  confirmTraining: () => window.confirm('Začít trénink proti deseti strážcům? Relikvie a příběh zůstanou beze změny. Pokus skončí odchodem z hradu nebo odpojením.'),
   canFire: () => !document.hidden && !gameMode.blocksMove() && !document.querySelector('dialog[open]'),
   facing: () => retro.active() ? retro.move('up') : facing2D});
 function applyCombat(next?: DreamCombatState) {
@@ -158,7 +159,7 @@ function applyCombat(next?: DreamCombatState) {
   if (prev!==next?.phase && (prev==='treasure'||next?.phase==='treasure')) paintAdventure();
   // Combat and its HUD are always private to the controlled player.
   const visible=following ? undefined : next;
-  board?.setCombat(visible); retro.setCombat(visible); combat.apply(visible);
+  board?.setCombat(visible); retro.setCombat(visible); combat.apply(visible); dream.training(visible?.training);
 }
 const explorer = mountExplorer(send, p => { board?.setQuest(p); retro.setQuest(p); },
   () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
@@ -636,7 +637,7 @@ function connect() {
       landing.hidden = true;
       notice();
       setStatus('online');
-      if (packet.dreamCombat) send({type:'dream_combat_enable',...(packet.combatEngine?{engine:true}:{})});
+      if (packet.dreamCombat) send({type:'dream_combat_enable',...(packet.combatEngine?{engine:true,...(packet.combatTraining?{arena:true}:{})}:{})});
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'dream') {
       if (state === 'online') { dream.apply(packet); applyAdventure(packet); board?.setDream(packet); retro.setDream(packet); updateRegionUI(); }

@@ -61,3 +61,13 @@
 .combat-toolbar button:disabled { opacity: .55; }
 .combat-toolbar button:focus-visible { outline: 2px solid #8ce8ff; }
 @media (any-pointer: coarse) { .combat-toolbar button { min-height: 42px; } }
+
+.combat-training[hidden], [data-testid=dream-training-controls][hidden] { display: none; }
+.combat-training { display: flex; justify-content: center; }
+.combat-training button {
+  pointer-events: auto; touch-action: manipulation;
+  color: #fff3d2; background: #302943; border: 1px solid #aa804c;
+  border-radius: .2rem; min-height: 34px; padding: .18rem .55rem; font: inherit;
+}
+.combat-training button:focus-visible { outline: 2px solid #8ce8ff; }
+@media (any-pointer: coarse) { .combat-training button { min-height: 42px; } }

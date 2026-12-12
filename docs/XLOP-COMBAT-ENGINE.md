@@ -23,3 +23,12 @@ Pouze ve vlastní testovací Compose instanci s odděleným svazkem zapni `WORLD
 V lokálním mikrobenchmarku osmi hradních průchodů (pět vzorků po 2 500 aktualizacích) trval tick + vytvoření dat pro klienta v mediánu 18,94 µs ve starém režimu a 20,59 µs v novém režimu. Čísla nezahrnují síť, databázi ani GPU; nejde o měření na HP nebo na telefonu.
 
 Testy pokrývají samostatnou arénu mimo Snění, blokování stěnami, serverovou prodlevu, zásobník, reakci na zasažení, kryt, starý formát zpráv a původní uložený postup. GitHub CI přehrává obě verze hradního úkolu přes skutečný WebSocket a PostgreSQL; používá testovací simulátor Ollamy a mobilní emulaci.
+
+## Opakovatelná tréninková aréna
+
+Po vyzvednutí Věžní relikvie se **uvnitř hradu** v herním HUD a deníku ukáže tlačítko **Tréninková aréna**. Po potvrzení vznikne soukromá sada deseti strážců s plným zdravím a municí. K dispozici jsou všechny tři zbraně; žádná nová relikvie ani změna příběhu nevznikne.
+
+- Trénink končí po 10/10, tlačítkem **Ukončit trénink**, odchodem zevnitř hradu, odpojením nebo restartem API. Po dobrovolném ukončení nebo návratu do hradu lze začít novou nulu; po vítězství slouží **Znovu bojovat**.
+- Při porážce v tréninku se obnoví zdraví, munice a zbývající stráž, bez přemístění nebo ztráty již tréninkově poražených.
+- Tréninkový stav existuje jen v herním spojení. Původní stav 10/10 a relikvie zůstávají v PostgreSQL a po opětovném připojení se normálně obnoví. Starší klient bez nového potvrzení schopností dostane původní stav bez ovladačů tréninku.
+- Používají se existující přepínače `WORLD_DREAM_ENABLED`, `WORLD_DREAM_COMBAT` a `WORLD_COMBAT_ENGINE`. Není potřeba nová migrace ani změna dosavadního Compose překryvu. Na ověření používej syntetický svět v izolovaném projektu.

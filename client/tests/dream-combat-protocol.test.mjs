@@ -35,3 +35,14 @@ test('engine caps photon paths, known poses and ammunition independently of lega
   assert.equal(parse({...frame,loadout:{...frame.loadout,weapon:'auto'}}),null);
   assert.equal(parse({...frame,enemies:[{...frame.enemies[0],pose:'forged'}]}),null);
 });
+
+test('only opt-in completed profiles may receive the ready arena offer', () => {
+  const claimed={type:'dream_combat',phase:'claimed',total:10,kills:10,hp:6,
+    enemies:[],chest:{x:-2,y:4},training:'ready',
+    trail:[],loadout:{weapon:'sword',ammo:12,reserve:72,reloading:false,guarding:false}};
+  const parse=p=>parsePacket(JSON.stringify(p));
+  assert.deepEqual(parse(claimed),claimed);
+  assert.equal(parse({...claimed,training:'active'}),null);
+  assert.equal(parse({...claimed,training:'other'}),null);
+  assert.equal(parse({...claimed,loadout:undefined,trail:undefined}),null);
+});
