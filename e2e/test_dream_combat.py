@@ -242,6 +242,8 @@ class CastleCombatAcceptance(unittest.TestCase):
             self.assertEqual(restored["clues"],clues)
             self.assertEqual(self_id(a.page),a.actor)
             if engine:
+                # Reacquire controls: the browser page before the restart is closed.
+                swing=a.button("mode-action")
                 second=reconnect(b)
                 a.page.bring_to_front()
                 hud=a.button("combat-hud")
