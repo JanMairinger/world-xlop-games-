@@ -1,0 +1,52 @@
+.combat-hud {
+  position: absolute;
+  z-index: 2;
+  inset: auto auto .7rem 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: .22rem;
+  box-sizing: border-box;
+  width: min(23rem, calc(100% - 1.4rem));
+  padding: .48rem .7rem;
+  color: #fff3d2;
+  background: #171525f2;
+  border: 1px solid #aa804c;
+  box-shadow: 2px 3px #09091599;
+  font: .78rem/1.26 var(--display, system-ui);
+  pointer-events: none;
+  text-align: center;
+}
+.combat-hud[hidden] { display: none; }
+.combat-stats { display: flex; justify-content: center; flex-wrap: wrap; gap: .2rem .9rem; }
+.combat-stats strong { color: #f9dfa1; font-variant-numeric: tabular-nums; }
+.combat-life strong { color: #ffaaa1; }
+.combat-hud p { margin: 0; overflow-wrap: anywhere; }
+.combat-feedback { color: #ffdaa8; }
+.combat-feedback:empty { display: none; }
+.combat-hud[data-event=hurt] .combat-feedback,
+.combat-hud[data-event=ko] .combat-feedback { color: #ffaaa1; }
+.combat-hud[data-phase=claimed] { border-color: #9ecc81; }
+[data-game-mode] .combat-hud {
+  bottom: calc(var(--mode-bottom) + 2.45rem);
+  width: min(23rem, calc(100% - var(--mode-left) - var(--mode-right) - 8rem));
+}
+[data-game-mode][data-game-panel] .combat-hud { visibility: hidden; }
+@media (any-pointer: coarse) {
+  [data-game-mode] .combat-hud {
+    --combat-stick: clamp(5.5rem, 27vmin, 8.5rem);
+    bottom: calc(var(--mode-bottom) + .25rem);
+    width: min(23rem, calc(100% - var(--mode-left) - var(--mode-right) - var(--combat-stick) - var(--combat-stick) - 1rem));
+  }
+}
+@media (max-width: 39rem) and (orientation: portrait) and (any-pointer: coarse) {
+  [data-game-mode] .combat-hud {
+    bottom: calc(var(--mode-bottom) + 8.8rem);
+    width: min(23rem, calc(100% - var(--mode-left) - var(--mode-right)));
+  }
+}
+@media (max-height: 31rem) and (orientation: landscape) {
+  [data-game-mode] .combat-hud { gap: .12rem; padding: .25rem .4rem; font-size: .73rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .combat-hud, .combat-hud * { animation: none; transition: none; }
+}

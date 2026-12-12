@@ -3,8 +3,9 @@ import { dreamMarkers, dreamWall, paintDreamIcon, type DreamMarker } from './dre
 import { castlePaving, castleSkyline, castleTile, type CastleEmit, type CastleLayout } from './castle-modules';
 import { ROYAL_ATLAS, ROYAL_TEXTURES, paintRoyalSky, paintRoyalTile } from './royal-atlas';
 import { royalRoad, oldApproach } from './royal-road';
+import { COMBAT_TEXTURES, makeCombatSword, paintCombatTile } from './combat-art';
 import { worldGates } from './gates';
-import type { BuildingKind, Civilization, DreamActorKind, DreamState, ObjectKind, Player, Point, Region, World } from './protocol';
+import type { BuildingKind, Civilization, DreamActorKind, DreamCombatState, DreamState, ObjectKind, Player, Point, Region, World } from './protocol';
 import { bufferSize, clipDepth, pitchBasis, settings, type Quality } from './retro-model';
 
 import { CHUNK, chunkOf, MAX_GPU_CHUNKS, nearbyChunks, RetroTerrain, UPLOADS_PER_FRAME, type ChunkPoint } from './retro-terrain';
@@ -13,7 +14,7 @@ const atlasSize = ROYAL_ATLAS.height, cell = 32, stride = 6;
 const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree', 'gate',
   'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss',
   'forest','meadow','gravel','marsh','sand','snow','mystic','snowtree','fog','return',
-  'spring','bloom','pebble','seed','quest','crest',...ROYAL_TEXTURES] as const;
+  'spring','bloom','pebble','seed','quest','crest',...ROYAL_TEXTURES,...COMBAT_TEXTURES] as const;
 // 8 columns × 6 material rows; a small horizon texture shares the same sampler.
 const atlasWidth = ROYAL_ATLAS.width;
 if (Math.ceil(textureNames.length/8)*cell>ROYAL_ATLAS.skyTop) throw Error('Castle atlas capacity');
@@ -128,7 +129,7 @@ function atlasCanvas() {
     g.translate(i % 8 * cell, Math.floor(i / 8) * cell);
     g.imageSmoothingEnabled = false;
     g.beginPath(); g.rect(0,0,cell,cell); g.clip();
-    if (paintRoyalTile(g,name)) { g.restore(); return; }
+    if (paintRoyalTile(g,name) || paintCombatTile(g,name)) { g.restore(); return; }
     if (name in themes) {
       const [base, light, shade, sparkle] = themes[name as keyof typeof themes];
       pixel(base, 0, 0, cell, cell);
@@ -239,6 +240,50 @@ function actorSprite(w: Writer, x: number, z: number, size: number, name: Textur
   const bottom: P = [x, lift, z], top: P = [x, size+lift, z], half = size / 2;
   point(w, bottom, u0, v1, -half); point(w, bottom, u1, v1, half); point(w, top, u1, v0, half);
   point(w, bottom, u0, v1, -half); point(w, top, u1, v0, half); point(w, top, u0, v0, -half);
+}
+
+/** A small open treasury alcove at the foot of the tower. Jambs stay at
+ * the edges of the chest tile; nothing modifies terrain or collision. */
+function treasuryArch(w: Writer, x: number,z: number,floor: number) {
+  const cz=z+.11, n=cz-.09, s=cz+.09;
+  for (const dx of [-.454,.454]) {
+    box(w,x+dx,cz,.092,.18,floor+1.30,'royalStone','royalTrim',floor);
+  }
+  const ridge=[[-.408,1.30],[-.29,1.52],[0,1.77],[.29,1.52],[.408,1.30]];
+  for (let i=1;i<ridge.length;i++) {
+    const [a,y]=ridge[i-1],[b,h]=ridge[i], A=x+a,B=x+b,Y=floor+y,H=floor+h;
+    quad(w,[B,H,s],[A,Y,s],[A,Y+.16,s],[B,H+.16,s],'royalTrim');
+    quad(w,[A,Y,n],[B,H,n],[B,H+.16,n],[A,Y+.16,n],'royalStone',.73);
+    quad(w,[A,Y,n],[B,H,n],[B,H,s],[A,Y,s],'royalTrim',.81);
+    quad(w,[A,Y+.16,s],[B,H+.16,s],[B,H+.16,n],[A,Y+.16,n],'royalStone',.94);
+  }
+  box(w,x,cz,.142,.205,floor+1.98,'royalTrim','royalTrim',floor+1.76);
+}
+
+function treasureChest(w: Writer, x: number,z: number,floor: number, phase: DreamCombatState['phase']) {
+  const boxAt=(dx:number,dz:number,width:number,depth:number,high:number,low:number,mat:Texture) =>
+    box(w,x+dx,z+dz,width,depth,floor+high,mat,mat,floor+low);
+  boxAt(0,0,.65,.42,.29,0,'chestWood');
+  for (const dx of [-.22,.22]) boxAt(dx,0,.065,.431,.295,.035,'chestGold');
+  boxAt(0,0,.665,.433,.075,.035,'chestGold');
+  if (phase==='fight') {
+    boxAt(0,0,.69,.455,.415,.285,'chestWood');
+    for (const dx of [-.22,.22]) boxAt(dx,0,.069,.461,.423,.285,'chestGold');
+    boxAt(0,.229,.115,.033,.356,.203,'chestGold');
+    return;
+  }
+  // Lid hinged at the back, clearing the mouth rather than levitating.
+  const lid=(left:number,right:number,mat:Texture,slide=0) => {
+    const a:P=[x+left,floor+.29+slide,z-.212], b:P=[x+right,floor+.29+slide,z-.212];
+    const c:P=[x+right,floor+.64+slide,z-.301], d:P=[x+left,floor+.64+slide,z-.301];
+    quad(w,a,b,c,d,mat,.84);
+  };
+  lid(-.34,.34,'chestWood');
+  lid(-.25,-.186,'chestGold',.006); lid(.186,.25,'chestGold',.006);
+  if (phase==='treasure') {
+    boxAt(-.11,.013,.21,.23,.342,.285,'chestGold');
+    boxAt(.122,.032,.17,.22,.37,.285,'chestGold');
+  }
 }
 
 const rooms = new Set(['9:0','18:0','23:0','29:6','29:15','0:6','0:15']);
@@ -512,6 +557,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
   const meshes = new Map<string, Mesh>();
   let overlays = new Map<string, Feature[]>();
   let dream: DreamState | undefined, dreamArea = '';
+  let combat: DreamCombatState | undefined, sword: ReturnType<typeof makeCombatSword> | undefined;
   let markers = new Map<string, DreamMarker[]>();
   let uploads = 0, meshBytes = 0, evictions = 0;
   function invalidate(keys: Iterable<string>) {
@@ -529,6 +575,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     for (const shader of shaders) gl!.deleteShader(shader);
     gl!.deleteProgram(program); gl!.deleteTexture(sheet);
     gl!.getExtension('WEBGL_lose_context')?.loseContext();
+    sword?.destroy();
     canvas.remove();
   }
   function compile(kind: number, source: string) {
@@ -577,17 +624,22 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     const pos = gl.getAttribLocation(program, 'a_pos'), tex = gl.getAttribLocation(program, 'a_uv');
     const dim = gl.getAttribLocation(program, 'a_light');
     for (const a of [pos, tex, dim]) gl.enableVertexAttribArray(a);
-    const actors = buffer(), skyline = buffer(), sky=buffer();
+    const actors = buffer(), skyline = buffer(), sky=buffer(), loot=buffer();
     const screen:Writer={data:[],offset:0};
     quad(screen,[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0],'fog');
     gl.bindBuffer(gl.ARRAY_BUFFER,sky);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(screen.data),gl.STATIC_DRAW);
     let skylineCount=0;
-    const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 1));
+    const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 12));
     const dst = { data: dynamic, offset: 0 };
     gl.bindBuffer(gl.ARRAY_BUFFER, actors);
     gl.bufferData(gl.ARRAY_BUFFER, dynamic.byteLength, gl.DYNAMIC_DRAW);
-    let width = 0, height = 0, actorVertices = 0;
+    // Maximum: 40 closed-chest quads + 31 alcove quads in one batch.
+    const chest = new Float32Array(71 * 6 * stride);
+    const chestWriter = {data:chest,offset:0};
+    gl.bindBuffer(gl.ARRAY_BUFFER,loot);
+    gl.bufferData(gl.ARRAY_BUFFER,chest.byteLength,gl.DYNAMIC_DRAW);
+    let width = 0, height = 0, actorVertices = 0, lootVertices = 0, drawnEnemies = 0;
     let actorsDirty = true;
     let previousPlayers: readonly Player[] | undefined;
     let previousX = -1, previousY = -1, previousQuality = '';
@@ -622,12 +674,19 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         }
         overlays = updated;
       },
+      setCombat(next?: DreamCombatState) {
+        if (next === combat) return;
+        combat=next; actorsDirty=true;
+        if (next && !sword) sword=makeCombatSword(parent);
+        sword?.show(!!next);
+      },
+      swingCombat() { if (combat?.phase==='fight') sword?.swing(); },
       setDream(next?: DreamState) {
         const layout = castleLayout(next);
         const area = next?.inside ? next.area.x+':'+next.area.y+':'+(layout?.style ?? '') : '';
         if (area !== dreamArea) {
           // A modest one-time cache refresh when the player crosses the portal.
-          dreamArea = area; invalidate(meshes.keys());
+          dreamArea = area; actorsDirty = true; invalidate(meshes.keys());
           const writer: Writer = { data:[],offset:0 };
           if (layout) {
             royalCliffLod(writer,layout);
@@ -664,6 +723,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           gl!.uniform1f(far, cap.distance);
           gl!.uniform2f(clip, ...clipDepth(cap.distance));
         }
+        const layout = castleLayout(dream);
         if (actorsDirty || previousPlayers !== players || previousQuality !== quality ||
             previousX !== Math.round(position.x) || previousY !== Math.round(position.y)) {
           actorsDirty = false; previousPlayers = players; previousQuality = quality;
@@ -682,12 +742,32 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
             const kind = p.kind === 'ai' ? 'ai-' + (avatar ?? 'moon') : (avatar ?? 'guest');
             actorSprite(dst,p.x+.5,p.y+.5,.92,kind as Texture,terrain.elevation(p.x,p.y));
           }
+          drawnEnemies=0; chestWriter.offset=0;
+          if (combat) {
+            for (const mob of combat.enemies.slice(0,10)) {
+              if (mob.hp<=0 || !terrain.sample(mob.x,mob.y) ||
+                  (mob.x-position.x)**2+(mob.y-position.y)**2>cap.distance**2) continue;
+              actorSprite(dst,mob.x+.5,mob.y+.5,1.14,mob.hp===1?'zombieWounded':'zombie',
+                terrain.elevation(mob.x,mob.y));
+              drawnEnemies++;
+            }
+            const p=combat.chest, sample=terrain.sample(p.x,p.y);
+            if (sample && (p.x-position.x)**2+(p.y-position.y)**2<=cap.distance**2) {
+              if (layout && sample.raised) treasuryArch(chestWriter,p.x+.5,p.y+.5,sample.relief);
+              treasureChest(chestWriter,p.x+.5,p.y+.5,sample.relief,combat.phase);
+              if (combat.phase==='fight') actorSprite(dst,p.x+.5,p.y+.5,.4,'combatLock',sample.relief+.53);
+            }
+          }
+          lootVertices=chestWriter.offset/stride;
+          if (lootVertices) {
+            gl!.bindBuffer(gl!.ARRAY_BUFFER,loot);
+            gl!.bufferSubData(gl!.ARRAY_BUFFER,0,chest.subarray(0,chestWriter.offset));
+          }
           actorVertices = dst.offset / stride;
           gl!.bindBuffer(gl!.ARRAY_BUFFER, actors);
           gl!.bufferSubData(gl!.ARRAY_BUFFER, 0, dynamic.subarray(0,dst.offset));
           mark('retroActors', Math.min(cap.actors,local.length));
         }
-        const layout = castleLayout(dream);
         const mood = layout?.style ?? '';
         if (climate !== mood) {
           climate = mood;
@@ -762,6 +842,10 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           visibleGates += mesh.visibleGates; buildings += mesh.buildings; items += mesh.items;
           dreamWalls += mesh.dreamWallCount; dreamProps += mesh.dreamMarkerCount;
         }
+        if (!missing && lootVertices) {
+          bind(loot); gl!.drawArrays(gl!.TRIANGLES,0,lootVertices);
+          draws++; vertices += lootVertices;
+        }
         if (!missing && actorVertices) {
           gl!.uniform1f(actorBatch,1);
           bind(actors); gl!.drawArrays(gl!.TRIANGLES,0,actorVertices);
@@ -778,6 +862,10 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         mark('retroDreamWalls',dreamWalls); mark('retroDreamProps',dreamProps);
         mark('retroCastleSkyline', Number(skylineVisible));
         mark('retroRoyalSky',Number(!!layout)); mark('retroRoyalLodBytes',layout ? skylineCount*stride*4 : 0);
+        if (combat || canvas.dataset.retroCombatEnemies !== undefined) {
+          mark('retroCombatEnemies',drawnEnemies); mark('retroCombatLoot',Number(lootVertices>0));
+          mark('retroCombatPhase',combat?.phase ?? '');
+        }
         mark('retroFloor', Math.round((eyeHeight-.71)*100)/100);
         return { missing, pending };
       },

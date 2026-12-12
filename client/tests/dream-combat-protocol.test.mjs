@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parsePacket} from '../src/protocol.ts';
+
+const active={type:'dream_combat',phase:'fight',hp:6,kills:0,total:10,
+  enemies:Array.from({length:10},(_,i)=>({id:i+1,x:i-85,y:-30,hp:2})),
+  chest:{x:-64,y:-52},event:null,seq:0};
+const parse=obj=>parsePacket(JSON.stringify(obj));
+test('private combat frames require a bounded outcome and exact enemy roster',()=>{
+  assert.deepEqual(parse(active),active);
+  assert.equal(parse({...active,hp:7}),null);
+  assert.equal(parse({...active,phase:'treasure'}),null);
+  assert.equal(parse({...active,seq:-1}),null);
+  assert.equal(parse({...active,chest:{x:-500,y:0}}),null);
+  assert.equal(parse({...active,enemies:Array(10).fill(active.enemies[0])}),null);
+  assert.equal(parse({...active,kills:6}),null);
+  assert.equal(parse({...active,event:'unknown'}),null);
+});
+test('reward state and leaving combat keep the legacy frames independent',()=>{
+  const finished={...active,phase:'claimed',enemies:[],kills:10,event:'claim',seq:26};
+  assert.deepEqual(parse(finished),finished);
+  assert.deepEqual(parse({type:'dream_combat_idle'}),{type:'dream_combat_idle'});
+  assert.equal(parse({type:'dream_combat_idle',session:'unexpected'}),null);
+  assert.deepEqual(parse({type:'players',players:[]}),{type:'players',players:[]});
+});

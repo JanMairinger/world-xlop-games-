@@ -4,6 +4,7 @@ import type { Point, Region } from './protocol';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const kinds: Record<AdventureTarget['kind'], string> = {
+  treasure: 'Poklad',
   witness: 'Postava', gate: 'Brána', entry: 'Průchod', exit: 'Návrat', finale: 'Místo',
 };
 const states: Record<AdventureTarget['status'], string> = {

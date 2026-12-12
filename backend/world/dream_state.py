@@ -50,6 +50,7 @@ class DreamState:
         self.store, self.engine, self.world = infinity.store, infinity.engine, infinity.world_id
         self.land = None
         self.resolved = False
+        self.combat_enabled = os.getenv("WORLD_DREAM_COMBAT") == "1"
         self.author_url = os.getenv("WORLD_DREAM_OLLAMA_URL","")
         self.hint_url = os.getenv("WORLD_DREAM_HINT_OLLAMA_URL","")
         self.model = "gemma4:e2b"
@@ -92,6 +93,19 @@ class DreamState:
                     PRIMARY KEY (world_id,kind,actor_id)
                 )
             """)
+            if self.combat_enabled:
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS xlop_dream_combat (
+                        world_id uuid NOT NULL,
+                        kind text NOT NULL,
+                        actor_id uuid NOT NULL,
+                        defeated smallint NOT NULL CHECK (defeated BETWEEN 0 AND 1023),
+                        claimed boolean NOT NULL CHECK (NOT claimed OR defeated=1023),
+                        PRIMARY KEY (world_id,kind,actor_id),
+                        FOREIGN KEY (world_id,kind,actor_id)
+                            REFERENCES xlop_dream_progress(world_id,kind,actor_id) ON DELETE CASCADE
+                    )
+                """)
             row = await (await conn.execute("""
                 SELECT x,y,seed,blueprint,raster_sha,resolved,author_metrics FROM xlop_dream WHERE world_id=%s
             """,(self.world,))).fetchone()
@@ -229,6 +243,29 @@ class DreamState:
         if progress.done:
             self.resolved = True
         return DreamProgress(*row)
+
+    async def combat_progress(self, player):
+        async with await self.store.connect() as conn:
+            return await (await conn.execute("""
+                SELECT defeated,claimed FROM xlop_dream_combat
+                WHERE world_id=%s AND kind=%s AND actor_id=%s
+            """,(self.world,player.kind,player.id))).fetchone() or (0,False)
+
+    async def save_combat(self, player, encounter):
+        actor = self.infinity._actor_id(player.id,player.kind)
+        async with await self.store.connect() as conn:
+            if actor is None or not await self.infinity._locked_actor(conn,actor,player.kind):
+                return False
+            row = await (await conn.execute("""
+                INSERT INTO xlop_dream_combat(world_id,kind,actor_id,defeated,claimed)
+                SELECT world_id,kind,actor_id,%s,%s FROM xlop_dream_progress
+                WHERE world_id=%s AND kind=%s AND actor_id=%s AND opened
+                ON CONFLICT(world_id,kind,actor_id) DO UPDATE SET
+                    defeated=xlop_dream_combat.defeated|EXCLUDED.defeated,
+                    claimed=xlop_dream_combat.claimed OR EXCLUDED.claimed
+                RETURNING defeated,claimed
+            """,(encounter.defeated,encounter.claimed,self.world,player.kind,actor))).fetchone()
+        return row == (encounter.defeated, encounter.claimed)
 
     def packet(self, peer, *, message=None):
         land, p, progress = self.land, peer.player, peer.dream_progress
