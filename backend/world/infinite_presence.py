@@ -101,13 +101,20 @@ class InfinitePresence:
         home = self.engine.region_at(x, y)
         wanted = {}
         if home is not None:
-            info = self.outline.get(home.id, {})
-            overlay = {"discovered": bool(info)} | ({"name": info["name"]} if "name" in info else {})
-            for cx, cy in ((x, y), (x+8, y), (x-8, y), (x, y+8), (x, y-8)):
-                if self.engine.region_at(cx, cy) != home:
+            dream = getattr(self.engine,"dream",None)
+            castle = dream and getattr(peer,"dream",False) and dream.inside(x,y)
+            offsets = ([(a,b) for a in (-8,0,8) for b in (-8,0,8)] if castle else
+                       [(0,0),(8,0),(-8,0),(0,8),(0,-8)])
+            for dx,dy in offsets:
+                cx,cy = x+dx,y+dy
+                nearby = self.engine.region_at(cx,cy)
+                if (nearby is None or
+                    (not dream.inside(cx,cy) if castle else nearby != home)):
                     continue
                 chunk = self.engine.chunk_at(cx, cy)
                 if chunk is not None:
+                    info = self.outline.get(nearby.id, {})
+                    overlay = {"discovered": bool(info)} | ({"name": info["name"]} if "name" in info else {})
                     wanted[chunk.id] = chunk.public() | overlay
         for key, packet in wanted.items():
             if peer.infinite_chunks.get(key) != packet:

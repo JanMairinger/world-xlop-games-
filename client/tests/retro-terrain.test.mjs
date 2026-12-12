@@ -51,3 +51,15 @@ test('frustum/distance shortlist is local, bounded and stable at signed seams ev
     if (!pitch) assert.ok(!visible.some(v => v.key === '-1:2')); // behind camera
   }
 });
+
+test('authoritative height seams, continuous eye height and legacy zero', () => {
+  const view = new RetroTerrain(world);
+  view.set(region(-16,0,{heights:Array(8).fill('11111112')}));
+  view.set(region(-8,0,{heights:Array(8).fill('33333333')}));
+  assert.equal(view.elevation(-9,2),.72);
+  assert.ok(Math.abs(view.elevation(-8.5,2)-.9)<1e-8);
+  assert.ok(Math.abs(view.elevation(-8,2)-1.08)<1e-8);
+  assert.equal(view.elevation(1,1),0);
+  assert.ok(view.set(region(-8,0,{heights:Array(8).fill('22222222')})).includes('-2:0'));
+  assert.equal(view.elevation(-8.5,2),.72);
+});

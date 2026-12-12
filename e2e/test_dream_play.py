@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 from dream_mock_provider import BLUEPRINT
 from explorer_acceptance import health
 from retro_browser import CHROMIUM, RETRO, DENY_LOCK, switch, walk
-from test_game_mode import route
+from test_game_mode import DENY_FULLSCREEN, click_mode, route, touches
 from test_multiplayer import BASE, EXEC, OUT, RESTART, expect_peer, expect_pos, pos, self_id
 from test_open_world_3d import step
 from test_profiles_ai import AccountClient
@@ -41,16 +41,19 @@ def path(land, start, end, *, closed=True):
 
 
 class Game:
-    def __init__(self, browser, name):
+    def __init__(self, browser, name, *, mobile=False):
         self.packets, self.sockets, self.outgoing = [], [], []
         self.account = AccountClient()
         _, profile = self.account.register(name)
         self.actor = profile["id"]
-        self.context = browser.new_context(viewport={"width":1280,"height":850})
+        self.context = browser.new_context(
+            viewport={"width":844,"height":390} if mobile else {"width":1280,"height":850},
+            is_mobile=mobile,has_touch=mobile,device_scale_factor=1)
         cookie,value = self.account.cookie_header().split("=",1)
         self.context.add_cookies([{"name":cookie,"value":value,"url":BASE}])
         self.page = self.context.new_page()
         self.page.add_init_script(DENY_LOCK)
+        if mobile: self.page.add_init_script(DENY_FULLSCREEN)
         self.page.add_init_script("""(() => {
             const metrics = window.dreamFixtureMetrics = {meshes:0,props:0,walls:0,draws:0,bytes:0};
             const read = () => {
@@ -132,6 +135,44 @@ class Game:
 
 @unittest.skipUnless(os.environ.get("XLOP_E2E_DREAM")=="1","requires a fresh, isolated opt-in Dream fixture")
 class DreamEngineAcceptance(unittest.TestCase):
+    def test_castle_silhouette_and_authoritative_uphill_walk_on_touch(self):
+        OUT.mkdir(exist_ok=True,parents=True)
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=EXEC,args=CHROMIUM) as browser:
+            a = Game(browser,"Hradní vyhlídka",mobile=True)
+            pa = a.enter()
+            self.assertEqual(pa["castle"],{"version":1,"style":"spire"})
+            px,py = point(pa["exit"])
+            click_mode(a.page)
+            switch(a.page,hud=True)
+            view = a.button(RETRO)
+            expect(view).to_have_attribute("data-retro-castle-skyline","1")
+            expect(view).to_have_attribute("data-retro-pending","0")
+            floor = float(view.get_attribute("data-retro-floor"))
+            self.assertEqual(view.evaluate("c => [c.width,c.height]"),[640,296])
+            heights = [r["region"]["heights"] for r in a.packets if r["type"]=="region" and "heights" in r["region"]]
+            self.assertTrue(heights and all(len(h)==8 and all(len(row)==8 for row in h) for h in heights))
+            a.page.screenshot(path=OUT/"castle-mobile-approach.png",animations="disabled")
+            cdp = a.context.new_cdp_session(a.page)
+            stick = a.button("mode-joystick").bounding_box()
+            sx,sy = round(stick["x"]+stick["width"]/2),round(stick["y"]+stick["height"]/2)
+            touches(cdp,"touchStart",(sx,sy))
+            touches(cdp,"touchMove",(sx,sy-29))
+            a.page.wait_for_function(
+                "(y) => Number(document.querySelector('#game-canvas').dataset.y) <= y",arg=py-2)
+            touches(cdp,"touchCancel")
+            a.page.wait_for_function(
+                "v => Number(document.querySelector('.retro-canvas').dataset.retroFloor) > v",arg=floor)
+            self.assertEqual(pos(a.page)[0],px)
+            # Right-thumb look must not issue another player action.
+            count=len(a.outgoing)
+            touches(cdp,"touchStart",(640,159))
+            touches(cdp,"touchMove",(645,134))
+            expect(view).not_to_have_attribute("data-retro-pitch","0")
+            touches(cdp,"touchEnd")
+            self.assertEqual(len(a.outgoing),count)
+            self.assertLessEqual(int(view.get_attribute("data-retro-meshes")),32)
+            expect(view).to_be_visible()
+
     def test_authored_fixture_to_3d_completion_private_progress_and_restart(self):
         from world.dream_land import compile_land
 
@@ -154,7 +195,9 @@ class DreamEngineAcceptance(unittest.TestCase):
             view = a.button(RETRO)
             expect(view).to_have_attribute("data-retro-terrain",BLUEPRINT["biome"])
             expect(view).to_have_attribute("data-retro-pending","0")
-            a.page.screenshot(path=OUT/"dream50-mock-approach.png",animations="disabled")
+            expect(view).to_have_attribute("data-retro-castle-skyline","1")
+            approach_floor = float(view.get_attribute("data-retro-floor"))
+            a.page.screenshot(path=OUT/"castle-desktop-approach.png",animations="disabled")
             pb = b.enter()
             self.assertEqual(pa["area"],pb["area"])
             expect_peer(a.page,b.actor,point(pb["exit"]))
@@ -182,6 +225,11 @@ class DreamEngineAcceptance(unittest.TestCase):
             outside = gx,gy+1
             walk(a.page,path(land,pos(a.page),outside))
             self.assertFalse(step(a.page,a.sockets[-1],a.actor,"ArrowUp",(gx,gy),may_block=True))
+            self.assertGreater(float(view.get_attribute("data-retro-floor")),approach_floor+2)
+            a.page.keyboard.press("PageUp")
+            a.page.keyboard.press("PageUp")
+            a.page.screenshot(path=OUT/"castle-desktop-gate.png",animations="disabled")
+            a.page.keyboard.press("Home")
             a.dialog()
             bad = a.solve(["east","west","south"])
             self.assertFalse(bad["open"])
@@ -206,9 +254,14 @@ class DreamEngineAcceptance(unittest.TestCase):
             good = a.solve([runes[r] for r in tokens])
             self.assertTrue(good["open"])
             a.close()
+            walk(a.page,path(land,pos(a.page),(gx,gy-5),closed=False))
+            a.page.keyboard.press("PageUp")
+            a.page.keyboard.press("PageUp")
+            a.page.screenshot(path=OUT/"castle-desktop-courtyard.png",animations="disabled")
+            a.page.keyboard.press("Home")
             walk(a.page,path(land,pos(a.page),point(good["finale"]),closed=False))
             expect(view).to_be_visible()
-            a.page.screenshot(path=OUT/"dream50-mock-finale.png",animations="disabled")
+            a.page.screenshot(path=OUT/"castle-desktop-keep.png",animations="disabled")
             a.dialog()
             with b.sockets[-1].expect_event("framereceived",timeout=10000,
                  predicate=lambda payload: (p:=json.loads(payload))["type"]=="dream" and p["resolved"]):

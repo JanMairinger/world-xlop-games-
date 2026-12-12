@@ -140,3 +140,78 @@ def test_background_generation_dedupe_does_not_hold_game_lock(database,monkeypat
 
     monkeypatch.delenv("WORLD_DNA_OLLAMA_URL",raising=False)
     asyncio.run(verify())
+
+
+def test_modular_castle_relief_preserves_pinned_a1_raster_and_every_walkable_edge():
+    old = compile_land(BLUEPRINT,-64,-64,SEED)
+    assert raster_digest(old)=="189bdd60f2c2d767f1090e594518b9a4664429e7f5dafa191ef240c4fe502b1b"
+    assert old.plan==BLUEPRINT and old.style=="spire"
+    assert old.heights[EXIT[1]][EXIT[0]]=="0"
+    assert old.heights[DOOR[1]][DOOR[0]]=="9"
+    assert len(set(row[31] for row in old.heights[38:57]))>=8
+    for style in ("citadel","spire","bastion"):
+        v = compile_land({**BLUEPRINT,"castle":{"version":1,"style":style}},-64,-64,SEED)
+        assert v.tiles==old.tiles and v.plan==old.plan and v.finale==old.finale
+        assert v.style==style and len(v.heights)==64 and all(len(row)==64 for row in v.heights)
+        # Stronger than checking one path; every old movement edge survives.
+        for y in range(64):
+            for x in range(64):
+                h = int(v.heights[y][x])
+                assert 0<=h<=9
+                if x:
+                    assert abs(h-int(v.heights[y][x-1]))<=1
+                if y:
+                    assert abs(h-int(v.heights[y-1][x]))<=1
+        assert reachable(v.tiles,EXIT,DOOR)==reachable(old.tiles,EXIT,DOOR)
+
+
+def test_opt_in_architectural_metadata_streams_after_restart_without_changing_blueprint(database):
+    store,_ = database
+    async def verify():
+        identity = await prepare(store)
+        await GenesisState(store,identity).initialize("fixture")
+        infinite = InfiniteState(store,identity,Infinite("castle-fixture"))
+        await infinite.initialize()
+        dream = DreamState(infinite)
+        await dream.initialize()
+        design = {"version":1,"style":"bastion"}
+        assert await dream.publish({**BLUEPRINT,"castle":design},SEED,"operator_blueprint")
+        async with await store.connect() as conn:
+            row = await (await conn.execute("SELECT blueprint,author_metrics FROM xlop_dream")).fetchone()
+        assert row[0]==BLUEPRINT and row[1]=={"castle":design}
+        visitor = Player("fixture-id","Fixture",*dream.land.exit,"human")
+        view = dream.packet(SimpleNamespace(player=visitor,dream_progress=DreamProgress()))
+        assert view["castle"]==design
+        away = Player("fixture-id","Fixture",13,10,"human")
+        assert "castle" not in dream.packet(SimpleNamespace(player=away,dream_progress=DreamProgress()))
+        old = infinite.engine.chunk_at(*dream.land.exit).public()
+        assert "heights" in old and all(len(row)==8 for row in old["heights"])
+        again = InfiniteState(store,identity,Infinite("castle-fixture"))
+        await again.initialize()
+        reloaded = DreamState(again)
+        await reloaded.initialize()
+        assert reloaded.land==dream.land
+        assert again.engine.chunk_at(*dream.land.exit).public()==old
+
+    asyncio.run(verify())
+
+
+def test_castle_stream_crosses_only_its_own_seams_with_bounded_mesh_packets():
+    from world.infinite_presence import InfinitePresence
+    engine = Infinite("castle-test")
+    origin = candidates(engine,SEED)[0]
+    land = compile_land(BLUEPRINT,*origin,SEED)
+    for region in footprint(engine,*origin):
+        engine.commit(region,engine.prepare(region,None))
+    engine.install_dream(land)
+    state = SimpleNamespace(engine=engine)
+    stream = InfinitePresence(state,SimpleNamespace(world=SimpleNamespace(infinite=engine)))
+    sent = []
+    p = Player("x","Fixture",*land.point((31,31)),"human")
+    peer = SimpleNamespace(infinite=True,dream=True,player=p,infinite_chunks={},send=sent.append)
+    stream.sync(peer)
+    assert len(sent)==9 and len({m["region"]["regionId"] for m in sent})==4
+    assert all(land.inside(m["region"]["x"],m["region"]["y"]) for m in sent)
+    assert all(len(m["region"]["heights"])==8 for m in sent)
+    stream.sync(peer)
+    assert len(sent)==9  # no unchanged packets on stream sync
