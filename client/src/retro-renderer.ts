@@ -1,19 +1,22 @@
 import { paintGateway, paintSprite, type SpriteKind } from './art';
 import { dreamMarkers, dreamWall, paintDreamIcon, type DreamMarker } from './dream-art';
 import { castlePaving, castleSkyline, castleTile, type CastleEmit, type CastleLayout } from './castle-modules';
+import { ROYAL_ATLAS, ROYAL_TEXTURES, paintRoyalSky, paintRoyalTile } from './royal-atlas';
+import { royalRoad, oldApproach } from './royal-road';
 import { worldGates } from './gates';
 import type { BuildingKind, Civilization, DreamActorKind, DreamState, ObjectKind, Player, Point, Region, World } from './protocol';
 import { bufferSize, clipDepth, pitchBasis, settings, type Quality } from './retro-model';
 
 import { CHUNK, chunkOf, MAX_GPU_CHUNKS, nearbyChunks, RetroTerrain, UPLOADS_PER_FRAME, type ChunkPoint } from './retro-terrain';
 
-const atlasSize = 128, cell = 32, stride = 6;
+const atlasSize = ROYAL_ATLAS.height, cell = 32, stride = 6;
 const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree', 'gate',
   'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss',
   'forest','meadow','gravel','marsh','sand','snow','mystic','snowtree','fog','return',
-  'spring','bloom','pebble','seed','quest','crest'] as const;
-// 8 atlas columns × 4 rows, including spare cells. WebGL 1 power-of-two.
-const atlasWidth = 256;
+  'spring','bloom','pebble','seed','quest','crest',...ROYAL_TEXTURES] as const;
+// 8 columns × 6 material rows; a small horizon texture shares the same sampler.
+const atlasWidth = ROYAL_ATLAS.width;
+if (Math.ceil(textureNames.length/8)*cell>ROYAL_ATLAS.skyTop) throw Error('Castle atlas capacity');
 type Texture = typeof textureNames[number] | DreamActorKind;
 const smallIcons = ['quest', 'ghost', 'fairy', 'animal'] as const;
 type P = readonly [number, number, number];
@@ -29,11 +32,20 @@ uniform vec2 u_scale;
 uniform vec2 u_pitch;
 uniform vec2 u_clipZ;
 uniform float u_actor_batch;
+uniform mediump float u_background;
+varying mediump vec2 v_screen;
 varying mediump vec2 v_uv;
 varying mediump float v_light;
 varying mediump float v_distance;
 varying mediump float v_range;
 void main() {
+  if (u_background > .5) {
+    gl_Position=vec4(a_pos.xy,1.0,1.0);
+    v_screen=a_pos.xy;
+    v_uv=vec2(0.0); v_light=1.0; v_distance=0.0; v_range=0.0;
+    return;
+  }
+  v_screen=vec2(0.0);
   vec3 p = a_pos - u_eye;
   float forward = dot(p.xz, vec2(u_angle.x, -u_angle.y));
   // Actors store their center in X/Z and a screen-horizontal offset, so
@@ -55,16 +67,34 @@ uniform sampler2D u_texture;
 uniform vec3 u_fog;
 uniform mediump float u_far;
 uniform mediump float u_skyline;
+uniform mediump float u_background;
+uniform mediump float u_royal;
+uniform mediump vec3 u_sky_view;
+varying mediump vec2 v_screen;
 varying mediump vec2 v_uv;
 varying mediump float v_light;
 varying mediump float v_distance;
 varying mediump float v_range;
 void main() {
+  if (u_background > .5) {
+    float x=fract(.5+u_sky_view.x+v_screen.x*u_sky_view.z);
+    float y=clamp(.65-v_screen.y*.43-u_sky_view.y*.55,.008,.992);
+    gl_FragColor=texture2D(u_texture,vec2((.5+x*255.0)/256.0,(${ROYAL_ATLAS.skyTop}.5+y*${ROYAL_ATLAS.height-ROYAL_ATLAS.skyTop-1}.0)/${ROYAL_ATLAS.height}.0));
+    return;
+  }
   vec4 texel = texture2D(u_texture, v_uv);
   if (texel.a < 0.5 || v_distance > u_far || (u_skyline > .5 && v_range < 8.0)) discard;
   float fog = clamp((v_distance - 3.0) / (u_far - 2.0), 0.0, 1.0);
-  vec3 lit = mix(texel.rgb * v_light, mix(u_fog, vec3(.24,.23,.32), .6), u_skyline * .43);
-  gl_FragColor = vec4(mix(lit, u_fog, fog * fog), 1.0);
+  vec3 local = texel.rgb * v_light;
+  // Baked orientation tint. No per-fragment rays or dynamic lights.
+  local=mix(local,local*vec3(1.09,1.01,.92)+vec3(.044,.018,.012),u_royal);
+  vec3 lit = mix(local, mix(u_fog, vec3(.28,.26,.34), .6), u_skyline * .24);
+  float veil=mix(fog*fog, fog*fog*.68+fog*.15,u_royal);
+  if (u_royal>.5 && v_uv.x>.125 && v_uv.x<.25 && v_uv.y>.375 && v_uv.y<.500) {
+    // Received terrain edge curtains use the atlas fog cell (row 3, column 1).
+    lit=u_fog;
+  }
+  gl_FragColor = vec4(mix(lit, u_fog, veil), 1.0);
 }
 `;
 
@@ -97,6 +127,8 @@ function atlasCanvas() {
     g.save();
     g.translate(i % 8 * cell, Math.floor(i / 8) * cell);
     g.imageSmoothingEnabled = false;
+    g.beginPath(); g.rect(0,0,cell,cell); g.clip();
+    if (paintRoyalTile(g,name)) { g.restore(); return; }
     if (name in themes) {
       const [base, light, shade, sparkle] = themes[name as keyof typeof themes];
       pixel(base, 0, 0, cell, cell);
@@ -155,6 +187,7 @@ function atlasCanvas() {
     }
     g.restore();
   });
+  paintRoyalSky(g);
   return sheet;
 }
 
@@ -252,6 +285,7 @@ function castleEmitter(w: Writer): CastleEmit {
         quad(w,[l,base,n],[r,base,n],[r,base,s],[l,base,s],material,.56);
       }
     },
+    face(a:P,b:P,c:P,d:P,material:Texture,light?:number) { quad(w,a,b,c,d,material,light); },
     roof(x,z,width,depth,base,peak,material) {
       const l=x-width/2, r=x+width/2, n=z-depth/2, t=z+depth/2;
       const a: P=[l,base,n], b: P=[r,base,n], c: P=[r,base,t], d: P=[l,base,t];
@@ -267,7 +301,7 @@ function castleLayout(dream?: DreamState): CastleLayout | undefined {
     datum:{citadel:2.88,spire:3.24,bastion:2.52}[dream.castle.style]} : undefined;
 }
 
-function slopes(w: Writer, terrain: RetroTerrain, x: number, z: number, floor: number, road: boolean) {
+function slopes(w: Writer, terrain: RetroTerrain, x: number, z: number, floor: number, road: boolean, royal: boolean) {
   const edges = [
     [x-1,z,x,z+1,x,z],
     [x+1,z,x+1,z,x+1,z+1],
@@ -279,7 +313,33 @@ function slopes(w: Writer, terrain: RetroTerrain, x: number, z: number, floor: n
     if (!neighbor) continue;
     const low = neighbor.relief + (neighbor.tile === '~' ? -.11 : 0);
     if (low >= floor) continue; // Just the upper tile owns the stone riser.
-    quad(w,[ax,low,az],[bx,low,bz],[bx,floor,bz],[ax,floor,az],road && neighbor.tile==='=' ? 'path' : 'gravel',.82);
+    quad(w,[ax,low,az],[bx,low,bz],[bx,floor,bz],[ax,floor,az],royal ? (road ? 'royalPaving' : 'gravel') : road && neighbor.tile==='=' ? 'path' : 'gravel',.82);
+  }
+}
+
+function royalRock(w:Writer,x:number,z:number,floor:number,hash:number) {
+  const h=.68+(hash%5)*.24, side=.47;
+  const a:P=[x-side,floor,z-side],b:P=[x+side,floor,z-side],c:P=[x+side,floor,z+side],d:P=[x-side,floor,z+side];
+  const lean=(hash%3-1)*.075;
+  const A:P=[x-.25+lean,floor+h*.79,z-.26],B:P=[x+.29+lean,floor+h,z-.21],
+    C:P=[x+.24+lean,floor+h*.88,z+.30],D:P=[x-.32+lean,floor+h*.99,z+.22];
+  quad(w,a,b,B,A,'royalStone',.69);quad(w,b,c,C,B,'royalStone',.86);
+  quad(w,c,d,D,C,'royalStone',1);quad(w,d,a,A,D,'royalStone',.76);
+  quad(w,A,B,C,D,'royalTrim',.9);
+}
+
+/** A visual skirt below the silhouette's plinth. It has no cap / floor
+ * and leaves the road and gate unobstructed. Detailed terrain still wins. */
+function royalCliffLod(w:Writer,layout:CastleLayout) {
+  const {x,y}=layout, rim=layout.datum??3.24;
+  const shoulders=[[15.8,19.1,23.2,27.0,29.3],[33.7,36.5,40.5,44.1,48.2]];
+  for(const band of shoulders) for(let i=1;i<band.length;i++) {
+    const a=band[i-1],b=band[i],j=i%2 ? .27 : 0;
+    const A:P=[x+a,rim-.08,y+38.62],B:P=[x+b,rim-.07,y+38.62],
+      C:P=[x+b+.21,rim*.44+j,y+40.16+j],D:P=[x+a-.04,rim*.45-j,y+40.22-j],
+      E:P=[x+a-.26,.05,y+41.6],F:P=[x+b+.34,.06,y+41.61+j];
+    quad(w,A,B,C,D,'gravel',i%2?.99:.84);
+    quad(w,D,C,F,E,'gravel',i%2?.71:.8);
   }
 }
 
@@ -300,12 +360,26 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
       const {tile, village, landmark} = sample;
       biome ??= sample.biome;
       const gate = localGates.find(g => g.x === x && g.y === z);
-      const paved = layout && sample.raised && (tile==='.' || tile==='=') ? castlePaving(x,z,layout) : undefined;
-      const ground = paved ?? (tile === '=' ? 'path' : tile === '~' ? 'water' : sample.biome ? grounds[sample.biome] : 'grass');
+      const royal = !!layout && sample.raised;
+      const walkable=tile==='.'||tile==='=';
+      const royalLane=layout&&royal&&walkable&&royalRoad(x,z,layout.x,layout.y);
+      const oldLane=layout&&royal&&oldApproach(x,z,layout.x,layout.y);
+      const paved=royalLane ? 'royalPaving' : layout&&royal&&walkable ? castlePaving(x,z,layout) : undefined;
+      const ground = paved ?? (royal ? (
+        tile==='=' ? (oldLane ? 'path' : 'royalPaving') : tile==='~' ? 'water' :
+        tile==='#' || (sample.relief>1.8 && (x*7+z*13)%7===0) ? 'gravel' : tile==='T'?'forest':'meadow')
+        : tile === '=' ? 'path' : tile === '~' ? 'water' : sample.biome ? grounds[sample.biome] : 'grass');
       const floor = sample.relief + (tile === '~' ? -.11 : 0);
       const hash = (x*53 + z*31 + x*z*17) >>> 0;
       quad(w,[x,floor,z+1],[x+1,floor,z+1],[x+1,floor,z],[x,floor,z],ground,.86+(hash%4)*.04);
-      if (sample.raised) slopes(w,terrain,x,z,floor,tile==='=');
+      if (royalLane && layout && ((x+z)&3)===0 && z>layout.y+41) {
+        // Put short stone curb accents only on the visual lane's edges.
+        for(const dx of [-1,1]) {
+          if(!royalRoad(x+dx,z,layout.x,layout.y)&&royalRoad(x,z-1,layout.x,layout.y)&&royalRoad(x,z+1,layout.x,layout.y))
+            box(w,x+.5+dx*.44,z+.5,.12,.87,floor+.14,'royalTrim','royalStone',floor);
+        }
+      }
+      if (sample.raised) slopes(w,terrain,x,z,floor,tile==='='||paved==='royalPaving',royal);
       const built = layout && emit && sample.raised && castleTile(emit,x,z,floor,tile,layout);
       if (built) dreamWallCount++;
       if (tile === '#' && !gate && !built) {
@@ -318,26 +392,24 @@ function buildChunk(terrain: RetroTerrain, chunk: ChunkPoint, world: World, gate
         } else if (village && rooms.has(x+':'+z)) hut(w,x+.5,z+.5,1,1,1.30);
         else if (village) box(w,x+.5,z+.5,1,1,1.04,'stone');
         else if (layout && sample.raised) {
-          const h = .60+(hash%5)*.24;
-          box(w,x+.5,z+.5,1,1,floor+h,'gravel','gravel',floor);
-          if (hash%5<=1) box(w,x+.44,z+.46,.55,.63,floor+h+.67,'stone','gravel',floor+h);
+          royalRock(w,x+.5,z+.5,floor,hash);
         } else box(w,x+.5,z+.5,1,1,.76+hash%5*.105,
                  sample.biome === 'desert' ? 'sand' : sample.biome === 'mystic' ? 'mystic' : 'gravel',
                  sample.biome === 'snow' ? 'snow' : undefined);
       } else if (tile === 'T') {
         const large = layout && sample.raised;
         crossed(w,x+.5,z+.5,large ? 1.3 : 1.12,large ? 2+(hash%5)*.29 : 1.49+(hash%5)*.12,
-          sample.biome === 'snow' ? 'snowtree' : 'tree',floor);
+          large ? 'royalPine' : sample.biome === 'snow' ? 'snowtree' : 'tree',floor);
       }
       // A few low off-center props leave every existing walking tile clear.
-      if (layout && sample.raised && tile==='.' && z>layout.y+39 && Math.abs(x-layout.x-31)>2) {
+      if (layout && sample.raised && tile==='.' && !paved && z>layout.y+39 && Math.abs(x-layout.x-31)>2) {
         if (hash%23===0) box(w,x+.24,z+.27,.31,.23,floor+.19,'gravel','stone',floor);
         else if (hash%17===0) crossed(w,x+.73,z+.22,.31,.32,'tree',floor);
       }
       // Never paint a speculative floor. A fog curtain masks the exposed
       // edge of a received passable tile until the adjacent chunk arrives.
       if (tile !== '#') {
-        const low=floor-.15, high=floor+(layout ? 1.28 : 2.4);
+        const low=floor-.15, high=floor+(layout ? .42 : 2.4);
         if (!terrain.sample(x-1,z)) quad(w,[x,low,z+1],[x,low,z],[x,high,z],[x,high,z+1],'fog');
         if (!terrain.sample(x+1,z)) quad(w,[x+1,low,z],[x+1,low,z+1],[x+1,high,z+1],[x+1,high,z],'fog');
         if (!terrain.sample(x,z-1)) quad(w,[x,low,z],[x+1,low,z],[x+1,high,z],[x,high,z],'fog');
@@ -498,11 +570,18 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
     const actorBatch = gl.getUniformLocation(program, 'u_actor_batch');
     const fog = gl.getUniformLocation(program, 'u_fog');
     const skylineMode = gl.getUniformLocation(program,'u_skyline');
+    const backgroundMode=gl.getUniformLocation(program,'u_background');
+    const skyView=gl.getUniformLocation(program,'u_sky_view');
+    const royalMode=gl.getUniformLocation(program,'u_royal');
     let climate: string | undefined;
     const pos = gl.getAttribLocation(program, 'a_pos'), tex = gl.getAttribLocation(program, 'a_uv');
     const dim = gl.getAttribLocation(program, 'a_light');
     for (const a of [pos, tex, dim]) gl.enableVertexAttribArray(a);
-    const actors = buffer(), skyline = buffer();
+    const actors = buffer(), skyline = buffer(), sky=buffer();
+    const screen:Writer={data:[],offset:0};
+    quad(screen,[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0],'fog');
+    gl.bindBuffer(gl.ARRAY_BUFFER,sky);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(screen.data),gl.STATIC_DRAW);
     let skylineCount=0;
     const dynamic = new Float32Array(6 * stride * (settings.normal.actors + 1));
     const dst = { data: dynamic, offset: 0 };
@@ -550,7 +629,10 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
           // A modest one-time cache refresh when the player crosses the portal.
           dreamArea = area; invalidate(meshes.keys());
           const writer: Writer = { data:[],offset:0 };
-          if (layout) castleSkyline(castleEmitter(writer),layout);
+          if (layout) {
+            royalCliffLod(writer,layout);
+            castleSkyline(castleEmitter(writer),layout);
+          }
           skylineCount=writer.offset/stride;
           gl!.bindBuffer(gl!.ARRAY_BUFFER,skyline);
           gl!.bufferData(gl!.ARRAY_BUFFER,new Float32Array(writer.data),gl!.STATIC_DRAW);
@@ -609,8 +691,8 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         const mood = layout?.style ?? '';
         if (climate !== mood) {
           climate = mood;
-          const backdrop: [number,number,number] = mood === 'spire' ? [.27,.25,.36] :
-            mood === 'citadel' ? [.31,.265,.33] : mood === 'bastion' ? [.24,.28,.315] : [.17,.17,.25];
+          const backdrop: [number,number,number] = mood ? [.57,.43,.49] : [.17,.17,.25];
+          gl!.uniform1f(royalMode,Number(!!mood));
           gl!.uniform3f(fog,...backdrop);
           gl!.clearColor(...backdrop,1);
         }
@@ -624,6 +706,16 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         const wanted = new Set(chunks.map(chunk => chunk.key));
         let draws = 0, vertices = 0, tiles = 0, visibleGates = 0, buildings = 0, items = 0, dreamWalls = 0, dreamProps = 0;
         let built = 0, pending = false;
+        if (layout) {
+          gl!.uniform1f(backgroundMode,1);
+          gl!.uniform3f(skyView,heading/(2*Math.PI),pitch,.060*Math.min(3,w/h));
+          // Depth 1 is the clear value: draw it without depth writes.
+          gl!.disable(gl!.DEPTH_TEST);
+          bind(sky); gl!.drawArrays(gl!.TRIANGLES,0,6);
+          gl!.enable(gl!.DEPTH_TEST);
+          gl!.uniform1f(backgroundMode,0);
+          draws++; vertices+=6;
+        }
         const ax = Math.floor(position.x+.5), az = Math.floor(position.y+.5);
         // Chunks share the current finite Echo chart's small signed coordinates
         // (currently -128..255); these integers remain exact in float32.
@@ -684,7 +776,9 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
         mark('retroTerrain',terrain.sample(ax,az)?.biome ?? (missing ? 'pending' : 'legacy'));
         mark('retroPending',Number(pending));
         mark('retroDreamWalls',dreamWalls); mark('retroDreamProps',dreamProps);
-        mark('retroCastleSkyline', Number(skylineVisible)); mark('retroFloor', Math.round((eyeHeight-.71)*100)/100);
+        mark('retroCastleSkyline', Number(skylineVisible));
+        mark('retroRoyalSky',Number(!!layout)); mark('retroRoyalLodBytes',layout ? skylineCount*stride*4 : 0);
+        mark('retroFloor', Math.round((eyeHeight-.71)*100)/100);
         return { missing, pending };
       },
       destroy() { canvas.removeEventListener('webglcontextlost',onLoss); cleanup(); },

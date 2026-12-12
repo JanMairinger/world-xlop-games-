@@ -9,7 +9,9 @@ import pytest
 from test_dream_blueprint import BLUEPRINT
 from test_genesis_state import prepare, human
 from test_identity import database
-from world.dream_land import DOOR, EXIT, SLOTS, candidates, compile_land, footprint, reachable
+from world.dream_blueprint import SITE_KINDS
+from world.dream_land import (DOOR, EXIT, ROYAL_ROAD, SLOTS, TERRACE, WALK, _road_cells,
+                              candidates, compile_land, footprint, reachable)
 from world.dream_state import DreamProgress, DreamState, raster_digest
 from world.genesis_state import GenesisState
 from world.infinite import Infinite
@@ -163,6 +165,30 @@ def test_modular_castle_relief_preserves_pinned_a1_raster_and_every_walkable_edg
                 if y:
                     assert abs(h-int(v.heights[y-1][x]))<=1
         assert reachable(v.tiles,EXIT,DOOR)==reachable(old.tiles,EXIT,DOOR)
+
+
+@pytest.mark.parametrize("kind", SITE_KINDS)
+def test_royal_road_climbs_from_original_spawn_across_each_witness_layout(kind):
+    plan = deepcopy(BLUEPRINT)
+    south = next(site for site in plan["sites"] if site["slot"] == "south")
+    south["kind"] = kind
+    cells = _road_cells()
+    assert cells[:3] == [EXIT,(31,55),(31,54)]
+    assert cells[-1] == DOOR
+    assert len(ROYAL_ROAD) >= 9 and len(set(cells)) == len(cells) >= 32
+    assert all(abs(a-c)+abs(b-d) == 1 for (a,b),(c,d) in zip(cells,cells[1:]))
+    for style, terrace in TERRACE.items():
+        land = compile_land({**plan,"castle":{"version":1,"style":style}},-64,32,SEED)
+        outside = reachable(land.tiles,EXIT,DOOR)
+        assert set(cells[:-1]) <= outside and set(SLOTS.values()) <= outside
+        assert land.finale not in outside and land.finale in reachable(land.tiles,DOOR)
+        assert all(land.tiles[y][x] in WALK for x,y in cells)
+        elevations = [int(land.heights[y][x]) for x,y in cells]
+        assert elevations[0] == 0 and elevations[2] == 1 and elevations[-1] == terrace
+        assert all(b-a in (0,1) for a,b in zip(elevations,elevations[1:]))
+        # Flanking shoulders retain broad terraces, independent of style.
+        for x in (16,47):
+            assert [int(land.heights[y][x]) for y in (38,42,47)] == [terrace,terrace-2,terrace-4]
 
 
 def test_opt_in_architectural_metadata_streams_after_restart_without_changing_blueprint(database):
