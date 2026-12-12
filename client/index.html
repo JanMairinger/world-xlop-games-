@@ -101,12 +101,14 @@
           <div id="mode-world-tools">
             <div class="mode-local-nav" hidden>
               <button type="button" class="secondary" data-mode-proxy="open-explorer" data-testid="mode-quest" hidden>Úkoly</button>
+              <button type="button" class="secondary" data-mode-proxy="open-dream" data-testid="mode-dream" hidden>Snění</button>
               <button type="button" class="secondary" data-mode-proxy="open-profile">Profil</button>
               <button type="button" class="secondary" data-mode-proxy="open-ai-dialogue">Rozhovory AI</button>
               <button type="button" class="secondary" data-mode-proxy="open-worldbook">Kniha světa</button>
             </div>
           <div class="game-toolbar">
             <button type="button" class="secondary" data-testid="open-explorer" aria-expanded="false" aria-controls="quest-panel" hidden>▣ Úkoly · první výprava</button>
+            <button type="button" class="secondary dream-open" data-testid="open-dream" aria-haspopup="dialog" hidden>◇ Snění</button>
             <label class="retro-quality" hidden>3D grafika
               <select id="retro-quality" data-testid="retro-quality">
                 <option value="low">Nízká · 30 FPS</option>
@@ -189,6 +191,12 @@
             <div class="chat-scroll" id="chat-log" data-testid="chat-log" role="log" aria-live="polite">
               <p class="chat-empty">Každá vesnice potřebuje první pozdrav.</p>
             </div>
+            <div class="dream-hints" data-testid="dream-hints" hidden aria-label="Soukromá nápověda pro výpravu">
+              <small>Zeptej se Gemmy. Odpověď uvidíš jen ty.</small>
+              <button type="button" class="secondary" data-testid="dream-hint">Nápověda</button>
+              <button type="button" class="secondary" data-testid="dream-hint-more">Konkrétněji</button>
+              <button type="button" class="secondary" data-testid="dream-hint-solve">Řešení</button>
+            </div>
             <form class="chat-form" id="chat-form">
               <input data-testid="chat-input" id="chat-input" type="text" aria-label="Zpráva" placeholder="Napsat zprávu…" maxlength="200" required disabled />
               <button data-testid="chat-send" class="primary" type="submit" disabled aria-label="Poslat zprávu">↑</button>
@@ -197,6 +205,32 @@
         </aside>
       </div>
       <footer><span><b>XLOP</b> GAME STUDIO</span><span>Ze snu stroje do světa hráčů.</span></footer>
+      <dialog class="dream-dialog" id="dream-dialog" data-testid="dream-dialog" aria-labelledby="dream-title">
+        <header class="dream-heading">
+          <div><p class="eyebrow">◈ Z GEMMINA SNĚNÍ</p><h2 id="dream-title" data-testid="dream-title"></h2></div>
+          <button type="button" class="secondary" data-testid="dream-close" aria-label="Zavřít výpravu">×</button>
+        </header>
+        <p data-testid="dream-progress" class="dream-progress"></p>
+        <details data-testid="dream-story"><summary>Legenda místa</summary><div id="dream-legend"></div></details>
+        <div class="dream-body">
+          <ul data-testid="dream-sites" class="dream-sites" aria-label="Místa s důležitými stopami"></ul>
+          <ul data-testid="dream-clues" class="dream-clues" aria-label="Známé stopy"></ul>
+          <fieldset id="dream-runes" hidden>
+            <legend>Vlož tři runy ve správném pořadí</legend>
+            <div class="dream-buttons" id="dream-symbols"></div>
+            <p data-testid="dream-sequence" aria-live="polite"></p>
+            <div class="dream-buttons">
+              <button type="button" class="secondary" data-testid="dream-clear">Vymazat</button>
+              <button type="button" class="primary" data-testid="dream-solve">Zkusit otevřít</button>
+            </div>
+          </fieldset>
+          <p data-testid="dream-message" class="dream-message" aria-live="polite" hidden></p>
+        </div>
+        <div class="dream-buttons">
+          <button type="button" class="primary" data-testid="dream-primary" hidden></button>
+          <button type="button" class="secondary" data-testid="dream-return" hidden>Vrátit se do vesnice</button>
+        </div>
+      </dialog>
     </main>
     <dialog id="overview-dialog" class="overview-dialog" aria-labelledby="overview-title" data-testid="overview-dialog">
       <header class="overview-head">

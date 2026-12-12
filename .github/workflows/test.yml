@@ -353,3 +353,57 @@ jobs:
         run: |
           if [ -f .env.upgrade ]; then docker compose -p xlop-world-upgrade --env-file "$PWD/.env.upgrade" down --volumes --remove-orphans; fi
           rm -f .env.upgrade-state .env.upgrade-backup .env.upgrade-restore.yaml
+
+  dream-adventure:
+    name: Dream Engine on PostgreSQL and Chromium (mock model)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install -r e2e/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Start isolated Dream Engine with loopback model fixture
+        run: |
+          umask 077
+          printf 'POSTGRES_PASSWORD=%s\nWORLD_PORT=4185\nWORLD_GENESIS_SEED=fixture\nWORLD_DREAM_ENABLED=1\nWORLD_DREAM_OLLAMA_URL=http://127.0.0.1:19050\n' "$(openssl rand -hex 24)" > .env.dream
+          cat > .dream-ci.yaml <<'YAML'
+          services:
+            api:
+              volumes:
+                - ./e2e/dream_mock_provider.py:/tmp/dream_mock_provider.py:ro
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  python /tmp/dream_mock_provider.py --port 19050 &
+                  python -c 'import socket,time; time.sleep(.2); socket.create_connection(("127.0.0.1",19050),5).close()'
+                  exec python -m uvicorn world.app:app --host 0.0.0.0 --port 8000 --workers 1 --ws websockets --ws-max-size 4096 --ws-max-queue 8 --ws-per-message-deflate false --limit-concurrency 128
+          YAML
+          docker compose -p xlop-dream-ci --env-file .env.dream -f compose.yaml -f .dream-ci.yaml up --build --wait --detach
+      - name: Complete and replay a validated adventure in 3D and 2D
+        env:
+          XLOP_E2E_DREAM: "1"
+          XLOP_E2E_DREAM_MOCK_HTTP: "1"
+          XLOP_E2E_URL: http://127.0.0.1:4185
+          XLOP_E2E_RESTART: docker compose -p xlop-dream-ci --env-file .env.dream -f compose.yaml -f .dream-ci.yaml restart api
+          PYTHONPATH: backend
+        run: python -m unittest discover -s e2e -p test_dream_play.py -v
+      - name: Collect evidence
+        if: always()
+        run: |
+          mkdir -p e2e/artifacts
+          docker compose -p xlop-dream-ci --env-file .env.dream -f compose.yaml -f .dream-ci.yaml logs --no-color > e2e/artifacts/dream-compose.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dream-engine-evidence
+          path: e2e/artifacts/
+      - name: Remove disposable Dream network and volume
+        if: always()
+        run: docker compose -p xlop-dream-ci --env-file .env.dream -f compose.yaml -f .dream-ci.yaml down -v || true

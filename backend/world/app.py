@@ -25,6 +25,8 @@ from .map_data import DEFAULT_WORLD_PATH, WorldMap, core_coordinate, load_world
 from .storage import Player, PostgresStore, Store
 from .events import event_envelope
 from .explorer import DONE as QUEST_DONE, Explorer
+from .dream_state import DreamProgress
+from .dream_land import BITS as DREAM_BITS, PORTAL as DREAM_PORTAL, SLOTS as DREAM_SLOTS
 
 MAX_PEERS = 32
 MAX_FRAME_BYTES = 4096
@@ -91,6 +93,11 @@ class Peer:
     civilization_inventory: list = field(default_factory=list)
     civilization_at: deque[float] = field(default_factory=deque)
     building_at: deque[float] = field(default_factory=deque)
+    dream: bool = False
+    dream_progress: DreamProgress = field(default_factory=DreamProgress)
+    dream_at: deque[float] = field(default_factory=deque)
+    dream_hints_at: deque[float] = field(default_factory=deque)
+    dream_hint_context: tuple | None = None
     quest_stage: int | None = None
     quest_at: deque[float] = field(default_factory=deque)
     followed: str | None = None
@@ -120,9 +127,10 @@ def within_window(history: deque[float], now: float, limit: int, window: float) 
 
 
 class Hub:
-    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None, civilization=None, explorer=None) -> None:
+    def __init__(self, world: WorldMap, store: Store, clock: Callable[[], float], identity=None, genesis_state=None, evolution_state=None, infinite_state=None, civilization=None, explorer=None, dream=None) -> None:
         self.civilization = civilization
         self.explorer = explorer
+        self.dream = dream
         self.world, self.store, self.clock = world, store, clock
         self.lock = asyncio.Lock()
         self.connected: dict[str, Peer] = {}
@@ -435,7 +443,9 @@ class Hub:
             elif kind == "move":
                 await self.move(peer, data)
             elif kind == "chat":
-                self.chat(peer, data)
+                await self.chat(peer, data)
+            elif peer.dream and kind in ("dream_enter","dream_leave","dream_inspect","dream_solve","dream_finish"):
+                await self.dream_action(peer,data)
             elif kind == "quest_step" and peer.quest_stage is not None:
                 await self.quest_step(peer, data)
             elif kind == "civilization_inspect" and peer.civilization:
@@ -528,6 +538,9 @@ class Hub:
         peer.evolution = False
         peer.infinite = False
         peer.civilization = False
+        wants_dream = data.get("dream") is True
+        if wants_dream:
+            data = {k:v for k,v in data.items() if k != "dream"}
         wants_quest = data.get("explorer") is True
         if wants_quest:
             data = {key: value for key, value in data.items() if key != "explorer"}
@@ -537,6 +550,7 @@ class Hub:
         if data.get("infinite") is True:
             peer.infinite = self.infinite is not None and data.get("evolution") is True and data.get("genesis") is True
             data = {key: value for key, value in data.items() if key != "infinite"}
+        peer.dream = wants_dream and peer.infinite and self.dream is not None
         peer.civilization = wants_civilization and peer.infinite and self.civilization is not None
         if data.get("evolution") is True:
             peer.evolution = self.frontier is not None and data.get("genesis") is True
@@ -596,6 +610,9 @@ class Hub:
                 if not self.world.passable(*signed):
                     peer.error("region_unavailable", "Uložená oblast není dostupná.")
                     return
+                if self.dream and self.dream.land and self.dream.land.inside(*signed) and not peer.dream:
+                    peer.error("client_update_required", "Aktualizuj klienta pro návrat do Snění.")
+                    return
                 player = replace(player, x=signed[0], y=signed[1])
         if self.frontier and not peer.evolution and player.x >= 64:
             peer.error("client_update_required", "Aktualizuj klienta pro návrat do rozšířeného světa.")
@@ -609,6 +626,8 @@ class Hub:
             await self.infinite.initial_overview()
         if wants_quest and self.explorer:
             peer.quest_stage = await self.explorer.load(player)
+        if peer.dream and self.dream.land:
+            peer.dream_progress = await self.dream.progress(player)
         peer.player = player
         self.connected[player.id] = peer
         peer.send({
@@ -631,6 +650,8 @@ class Hub:
             await self.infinite.arrived(player, player.x, player.y, reconcile=True)
             self.infinite.sync(peer)
         await self.sync_civilization(peer, admit=True, broadcast=True)
+        if peer.dream and self.dream.land:
+            peer.send(self.dream.packet(peer))
         if peer.evolution:
             self.frontier.send_overview(peer)
             self.frontier.sync(peer)
@@ -652,6 +673,13 @@ class Hub:
         x, y = self.world.target(old.x, old.y, dx, dy, evolve=peer.evolution, infinite=peer.infinite)
         if (x, y) == (old.x, old.y):
             peer.error("blocked", "Na pomezí vede jen vyznačený průchod.")
+            return
+        land = self.dream.land if self.dream else None
+        if land and land.inside(x,y) and (
+            not peer.dream or not land.inside(old.x,old.y) or
+            ((x,y)==land.door and old.y>=land.door[1] and not peer.dream_progress.opened)
+        ):
+            peer.error("blocked", "Brána Snění je zavřená.")
             return
         new = replace(old, x=x, y=y)
         if peer.infinite:
@@ -694,7 +722,117 @@ class Hub:
             self.frontier.sync_actor(new.id)
         self.broadcast_players()
 
-    def chat(self, peer: Peer, data: dict[str, Any]) -> None:
+    async def dream_action(self, peer, data):
+        dream = self.dream
+        if not dream.land:
+            peer.error("dream_unavailable", "Snění zatím není k dispozici.")
+            return
+        if not within_window(peer.dream_at,self.clock(),7,10):
+            peer.error("dream_rate","S další akcí chvíli počkej.")
+            return
+        land,p,progress = dream.land,peer.player,peer.dream_progress
+        kind = data["type"]
+        inside = land.inside(p.x,p.y)
+
+        def near(at):
+            return abs(p.x-at[0])+abs(p.y-at[1])<=1
+
+        def update(text):
+            peer.send(dream.packet(peer,message=text))
+
+        if kind in ("dream_enter","dream_leave") and set(data)=={"type"}:
+            entering = kind=="dream_enter"
+            if entering == inside or not near(DREAM_PORTAL if entering else land.exit):
+                update("Přistup k označenému průchodu.")
+                return
+            x,y = land.exit if entering else DREAM_PORTAL
+            if not self.world.passable(x,y) or not await self.infinite.state.move_position(p.id,p.kind,x,y):
+                update("Průchod teď není dostupný.")
+                return
+            await self.infinite.arrived(p,x,y)
+            peer.player = replace(p,x=x,y=y)
+            peer.attempted_moves_at = self.clock()
+            self.infinite.sync(peer)
+            if self.frontier:
+                self.frontier.sync_actor(p.id)
+            await self.sync_civilization(peer)
+            self.broadcast_players()
+            update("Vítej ve Snění." if entering else "Vrátil ses do Gemma Village.")
+            return
+        if not inside:
+            update("Tato akce patří dovnitř Snění.")
+            return
+        if kind == "dream_inspect" and set(data)=={"type","site"}:
+            key = data["site"]
+            if type(key) is not str or key not in DREAM_SLOTS or not near(land.point(DREAM_SLOTS[key])):
+                update("Přistup ke svědkovi.")
+                return
+            site = next(s for s in land.plan["sites"] if s["slot"]==key)
+            if not progress.clues & DREAM_BITS[key]:
+                peer.dream_progress = await dream.save(p,replace(progress,clues=progress.clues|DREAM_BITS[key]))
+            update(site["actor"]["name"] + ": " + site["actor"]["line"])
+            return
+        if kind == "dream_solve" and set(data)=={"type","runes"}:
+            if not near(land.door):
+                update("Přistup k bráně.")
+            elif progress.opened:
+                update("Brána je pro tebe už otevřená.")
+            elif progress.clues!=7:
+                update("Nejdřív si vyslechni všechny tři svědky.")
+            elif data["runes"]!=land.plan["order"]:
+                update("Tohle pořadí bránu neotevřelo.")
+            else:
+                peer.dream_progress = await dream.save(p,replace(progress,opened=True))
+                update("Brána se otevřela. Uvnitř čeká závěr příběhu.")
+            return
+        if kind == "dream_finish" and set(data)=={"type"}:
+            if not progress.opened or not near(land.point(land.finale)):
+                update("Závěr čeká za otevřenou branou.")
+                return
+            first = not dream.resolved
+            if not progress.done:
+                peer.dream_progress = await dream.save(p,replace(progress,done=True))
+            update(land.plan["ending"])
+            if first:
+                for other in self.connected.values():
+                    if other is not peer and other.dream and land.inside(other.player.x,other.player.y):
+                        other.send(dream.packet(other))
+            return
+        update("Neplatná akce Snění.")
+
+    def dream_hint(self,peer,level):
+        dream = self.dream
+        now = self.clock()
+        if not within_window(peer.dream_hints_at,now,4,12):
+            peer.error("dream_hint_rate","Na další soukromou nápovědu chvíli počkej.")
+            return
+        p = peer.player
+        context = (p.x,p.y,peer.dream_progress)
+        if level==0 and peer.dream_hint_context==context:
+            level = 1  # More concrete on repeat; never reveal the answer implicitly.
+        peer.dream_hint_context = context
+        lines = dream.hints(peer,level)
+        def reply(line, source="fallback"):
+            peer.send({"type":"dream_hint","text":line,"source":source})
+        hint_url = dream.hint_url or dream.author_url
+        if (len(lines)<2 or not hint_url or (self.companions and not dream.hint_url) or
+                (dream.worker and not dream.worker.done()) or
+                (dream.hint_task and not dream.hint_task.done()) or now-dream.last_hint<20):
+            reply(lines[0])
+            return
+        from .dream_blueprint import choose_hint
+        original,original_progress = peer.player,peer.dream_progress
+        dream.last_hint = now
+        async def run():
+            choice = await choose_hint(hint_url,dream.model,lines)
+            if self.connected.get(original.id) is peer:
+                if peer.player == original and peer.dream_progress == original_progress:
+                    reply(lines[choice if choice is not None else 0],"gemma" if choice is not None else "fallback")
+                else:
+                    reply(dream.hints(peer,level)[0])
+        dream.hint_task = asyncio.create_task(run())
+
+    async def chat(self, peer: Peer, data: dict[str, Any]) -> None:
         clean = normalized_chat(data.get("text")) if set(data) == {"type", "text"} else None
         if clean is None:
             peer.error("invalid_chat", "Use a single line of 1–200 characters.")
@@ -703,6 +841,17 @@ class Hub:
             peer.error("chat_rate", "Wait a few seconds before sending another message.")
             return
         assert peer.player is not None
+        if clean.casefold().startswith(("/napoveda","/nápověda")):
+            command = (clean.casefold().replace("nápověda","napoveda")
+                       .replace("dál","dal").replace("řešení","reseni"))
+            levels = {"/napoveda":0,"/napoveda dal":1,"/napoveda reseni":2}
+            if command not in levels:
+                peer.error("dream_hint_command", "Použij /napoveda, /napoveda dal nebo /napoveda reseni.")
+            elif not peer.dream or not self.dream.land:
+                peer.error("dream_unavailable", "Snění zatím není k dispozici.")
+            else:
+                self.dream_hint(peer,levels[command])
+            return
         self.broadcast_chat(peer.player, clean)
 
 
@@ -795,7 +944,7 @@ def create_app(
         world = load_world(map_path or Path(os.getenv("WORLD_PATH", DEFAULT_WORLD_PATH)))
         if configured_store is None:
             raise RuntimeError("DATABASE_URL is required")
-        genesis_state = evolution_state = infinite_state = civilization = explorer = None
+        genesis_state = evolution_state = infinite_state = civilization = explorer = dream = None
         try:
             await configured_store.initialize(world)
             if identity is not None:
@@ -853,6 +1002,9 @@ def create_app(
                                                      infinite_state.engine.bounds)
                     world = world.with_planet(planet)
                     life.world = world
+                    from .dream_state import DreamState
+                    dream = DreamState(infinite_state)
+                    await dream.initialize()
 
                 companion.world_name = world.data["name"]
             if Explorer.available(world) and tuple(world.data['tiles']) == load_world(DEFAULT_WORLD_PATH).tiles:
@@ -860,10 +1012,17 @@ def create_app(
                 await explorer.initialize()
         except DatabaseError:
             raise RuntimeError("PostgreSQL initialization failed") from None
-        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state, civilization, explorer)
+        app.state.hub = Hub(world, configured_store, clock, identity, genesis_state, evolution_state, infinite_state, civilization, explorer, dream)
+        if dream and os.getenv("WORLD_DREAM_ENABLED")=="1":
+            dream.worker = asyncio.create_task(dream.prepare_once(app.state.hub,filename=os.getenv("WORLD_DREAM_BLUEPRINT_PATH","")))
         try:
             yield
         finally:
+            if dream:
+                tasks = [t for t in (dream.worker,dream.hint_task) if t]
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks,return_exceptions=True)
             if app.state.hub.infinite:
                 await app.state.hub.infinite.close()
             if app.state.hub.frontier:

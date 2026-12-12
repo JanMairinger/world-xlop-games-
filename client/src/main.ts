@@ -1,5 +1,6 @@
 import { gateText, nearbyGate } from './gates';
 import './style.css';
+import { mountDream } from './dream';
 import { mountExplorer } from './explorer';
 import { mountCivilization } from './civilization';
 import { mountImagination } from './imagination';
@@ -112,12 +113,18 @@ const civilizationPanel = node<HTMLElement>('[data-testid=civilization-panel]');
 const pickups = node('[data-testid=civilization-objects]');
 const buildings = node('[data-testid=civilization-building-list]');
 
+const dream = mountDream(send, stopForOverlay, () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
+
 const explorer = mountExplorer(send, p => { board?.setQuest(p); retro.setQuest(p); },
   () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
 
 function nearbyAction() {
+  const adventure = dream.nearby(false);
+  if (adventure) return adventure;
   const objective = explorer.nearby();
   if (objective) return objective;
+  const entry = dream.nearby();
+  if (entry) return entry;
   const readyItems = pickups.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
   const readyBuildings = buildings.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
   const pickup = readyItems[0], building = readyBuildings[0];
@@ -157,6 +164,7 @@ function setStatus(next: Status) {
   }[next];
   const online = next === 'online';
   explorer.status(online);
+  dream.status(online);
   const sessionShown = online || (next === 'reconnecting' && (!!guest?.token || !!account));
   joinForm.hidden = sessionShown;
   presence.hidden = !sessionShown;
@@ -229,17 +237,19 @@ function updateRegionUI() {
   regionLocation.hidden = !inside;
   const region = who && inside ? regionAt(who) : undefined;
   const inVillage = who && map && who.x >= 0 && who.y >= 0 && who.x < map.width && who.y < map.height;
-  const label = !inside ? '' : inVillage ? map?.name ?? 'Gemma Village' :
-    region?.name ?? (region?.discovered ? (region.biome ? biomeLabels[region.biome] : 'Objevená oblast bez názvu') : 'Neprozkoumaná oblast');
+  const label = !inside ? '' : (!following ? dream.location() : undefined) ?? (inVillage ? map?.name ?? 'Gemma Village' :
+    region?.name ?? (region?.discovered ? (region.biome ? biomeLabels[region.biome] : 'Objevená oblast bez názvu') : 'Neprozkoumaná oblast'));
   if (regionLocation.textContent !== label) regionLocation.textContent = label;
   gameMode.location(label || map?.name || 'Gemma Village', coords.textContent ?? '');
   refreshModeAction();
   gameCanvas.dataset.regionId = region?.regionId ?? region?.id ?? '';
-  const editable = inside && !following && account && region?.discovered && !region.name
+  const editable = inside && !dream.location() && !following && account && region?.discovered && !region.name
     ? (region.regionId ?? region.id) : '';
   const exit = nearbyGate(map, who);
   const showReturn = !!(who && map?.genesis && !inVillage);
-  if (exit) {
+  if (dream.location() && !following) {
+    genesisHint.textContent = 'Snění: otevři zápisník pro polohu postav, brány a návratu.';
+  } else if (exit) {
     genesisHint.textContent = `${exit.returning ? 'Návrat' : 'Průchod'} · ${exit.road}: ${gateText(exit)}.`;
   } else if (showReturn) {
     genesisHint.textContent = 'Zpět ke Gemmě? Souřadnice bran hledej v Přehledu světa.';
@@ -402,7 +412,8 @@ function showPlayers(players: Player[]) {
     }
   }
   for (const entry of oldRows.values()) entry.remove();
-  explorer.position(actual.find(p => p.id === self));
+  explorer.position(me);
+  dream.position(me);
   board?.setPlayers(actual, self);
   retro.setPlayers(actual, self);
   if (me && walk.observe(me)) settledStep();
@@ -415,12 +426,13 @@ function showPlayers(players: Player[]) {
   }
 }
 
-function showChat(nickname: string, text: string, kind: ActorKind = 'human') {
+function showChat(nickname: string, text: string, kind: ActorKind = 'human', dreamPrivate = false) {
   chatLog.querySelector('.chat-empty')?.remove();
   const closeToBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 34;
   const line = document.createElement('p');
   line.className = 'chat-entry';
   line.dataset.kind = kind;
+  if (dreamPrivate) line.dataset.private = 'dream';
   const name = document.createElement('strong');
   name.textContent = (kind === 'ai' ? 'AI · ' : kind === 'npc' ? 'NPC · ' : '') + nickname + ': ';
   line.append(name, document.createTextNode(text));
@@ -450,6 +462,7 @@ function cancelReconnect() {
 function leaveSession(preserveName = true) {
   explorer.reset();
   imagination.close(); civilization.reset(); retro.setCivilization();
+  dream.apply(); board?.setDream(); retro.setDream();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
   releaseSocket();
@@ -502,9 +515,9 @@ function connect() {
     releaseSocket();
     retry();
   }, 6500);
-  let joinTier = 5;
+  let joinTier = 6;
   const sendJoin = () => {
-    const capabilities = joinTier === 5 ? { genesis: true, evolution: true, infinite: true, civilization: true, explorer: true } : joinTier === 4 ? { genesis: true, evolution: true, infinite: true, civilization: true } : joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
+    const capabilities = joinTier === 6 ? { genesis: true, evolution: true, infinite: true, civilization: true, explorer: true, dream: true } : joinTier === 5 ? { genesis: true, evolution: true, infinite: true, civilization: true, explorer: true } : joinTier === 4 ? { genesis: true, evolution: true, infinite: true, civilization: true } : joinTier === 3 ? { genesis: true, evolution: true, infinite: true } : joinTier === 2 ? { genesis: true, evolution: true } : joinTier === 1 ? { genesis: true } : {};
     if (account) send({ type: 'join', ...capabilities });
     else if (guest) send({ type: 'join', ...capabilities, nickname: guest.nickname, ...(guest.token ? { resumeToken: guest.token } : {}) });
   };
@@ -544,6 +557,7 @@ function connect() {
         persistGuest();
       }
       civilization.reset(); board?.setCivilization(undefined); retro.setCivilization();
+      dream.apply(); board?.setDream(); retro.setDream();
       for (const id of regions.keys()) board?.removeRegion(id);
       regions.clear(); retro.clearRegions();
       const previousMap = map;
@@ -566,6 +580,10 @@ function connect() {
       notice();
       setStatus('online');
       gameCanvas.focus({ preventScroll: true });
+    } else if (packet.type === 'dream') {
+      if (state === 'online') { dream.apply(packet); board?.setDream(packet); retro.setDream(packet); updateRegionUI(); }
+    } else if (packet.type === 'dream_hint') {
+      if (state === 'online') showChat(packet.source === 'fallback' ? 'Průvodce · soukromě' : 'Gemma · soukromě', packet.text, 'ai', true);
     } else if (packet.type === 'quest') {
       if (state === 'online') explorer.progress(packet.stage);
     } else if (packet.type === 'region') {
@@ -622,6 +640,11 @@ function connect() {
         } else settledStep();
       }
       if (packet.code === 'blocked' || packet.code === 'move_rate') return;
+      if (packet.code.startsWith('dream_')) {
+        const message = packet.message?.slice(0,360) || 'Tato akce teď není dostupná.';
+        if (!dream.error(message)) notice(message);
+        return;
+      }
       if (packet.code === 'quest_far') { notice('Přistup k označenému místu.'); return; }
       if (packet.code === 'quest_rate') { notice('S další akcí výpravy chvíli počkej.'); return; }
       if (packet.code.startsWith('building_') || packet.code === 'invalid_building') {
