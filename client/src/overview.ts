@@ -13,7 +13,7 @@ function svg(tag: string, attrs: Record<string, string | number>, label?: string
   return element;
 }
 
-export function mountOverview(onFollow: (id: string) => void, stopMoving: () => void) {
+export function mountOverview(onFollow: (id: string) => void, stopMoving: () => void, openLocal?:()=>boolean) {
   const dialog = document.querySelector<HTMLDialogElement>('#overview-dialog')!;
   const openButton = document.querySelector<HTMLButtonElement>('[data-testid=open-overview]')!;
   const closeButton = dialog.querySelector<HTMLButtonElement>('[data-testid=close-overview]')!;
@@ -139,11 +139,12 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
     center.y = Math.min(minY + height, Math.max(minY, center.y + dy));
     render();
   }
-  openButton.addEventListener('click', () => {
+  function openWorld() {
     if (!world || document.querySelector('dialog[open]')) return;
     stopMoving(); dialog.showModal(); fit(); closeButton.focus();
     planetRequest ??= loadPlanet();
-  });
+  }
+  openButton.addEventListener('click', () => { if (!openLocal?.()) openWorld(); });
   closeButton.addEventListener('click', () => dialog.close());
   dialog.querySelector('[data-testid=overview-zoom-in]')!.addEventListener('click', () => adjust(1.5));
   dialog.querySelector('[data-testid=overview-zoom-out]')!.addEventListener('click', () => adjust(1 / 1.5));
@@ -173,6 +174,7 @@ export function mountOverview(onFollow: (id: string) => void, stopMoving: () => 
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) map.addEventListener(name, () => { drag = undefined; });
   return {
+    openWorld,
     setWorld(next: World | undefined) {
       world = next; regions = []; players = []; followed = '';
       openButton.hidden = !next?.genesis;

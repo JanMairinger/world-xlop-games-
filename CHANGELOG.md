@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## Připravované: Navigace dobrodružstvím
+
+- Snění má interaktivní mapu a mobilní deník, označené svědky a průchody, směrovku se vzdáleností ve 3D a navigaci zpět do Gemma Village. [Ovládání a testy](docs/ADVENTURE-NAVIGATION.md).
+
 ## Připravované: Dream Engine A1
 
 - Volitelný fantasy hrad vzniká z validovaného autorského návrhu. Tři svědci, soukromé nápovědy, skutečná brána a trvalý výsledek. [Omezení a bezpečný test](docs/DREAM-ENGINE.md).

@@ -1,5 +1,8 @@
 import { gateText, nearbyGate } from './gates';
 import './style.css';
+import { dreamAdventure, mountAdventureNavigation } from './adventure-nav';
+import { mountAdventureMap } from './adventure-map';
+import './adventure-navigation.css';
 import { mountDream } from './dream';
 import { mountExplorer } from './explorer';
 import { mountCivilization } from './civilization';
@@ -26,7 +29,7 @@ const regionProposal = node('[data-testid=region-proposal]');
 const regionForm = node<HTMLFormElement>('[data-testid=region-name-form]');
 const regionName = node<HTMLInputElement>('#region-name');
 const regions = new Map<string, Region>();
-const atlas = mountOverview(setFollowing, stopForOverlay);
+const atlas = mountOverview(setFollowing, stopForOverlay, () => !following && state==='online' && !!dream.location() && adventureMap.open());
 const civilization = mountCivilization(send);
 let worldOverview: OverviewRegion[] = [];
 function refreshAtlas() {
@@ -101,6 +104,7 @@ const retro = mountRetro({
   host: gameCanvas, regions: () => regions.values(), stop: stopMoving, action: modeAction,
   resumeClassic: active => board?.visible(active),
   blocksLook: () => gameMode.blocksMove(),
+  cameraChanged: (active,heading) => adventureNav.rotation(active,heading),
   feedback(text) {
     retroFeedback.textContent = text;
     retroFeedback.hidden = !text;
@@ -113,7 +117,27 @@ const civilizationPanel = node<HTMLElement>('[data-testid=civilization-panel]');
 const pickups = node('[data-testid=civilization-objects]');
 const buildings = node('[data-testid=civilization-building-list]');
 
-const dream = mountDream(send, stopForOverlay, () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
+const adventureNav = mountAdventureNavigation(gameCanvas,{
+  regions:()=>regions.values(),
+  selection:id=>adventureMap.selection(id),
+  orientation:(p,bearing)=>adventureMap.position(p,bearing),
+});
+const adventureMap = mountAdventureMap({
+  choose:adventureNav.choose, stop:stopForOverlay, focus:()=>gameCanvas.focus({preventScroll:true}),
+  openAtlas:atlas.openWorld,
+  regions:function* () {
+    if(map) yield {id:'base',x:0,y:0,width:map.width,height:map.height,tiles:map.tiles};
+    yield* regions.values();
+  },
+});
+const dream = mountDream(send, stopForOverlay, () => gameCanvas.focus({ preventScroll: true }), refreshModeAction,
+  {choose:adventureNav.choose,selected:adventureNav.selected,openMap:adventureMap.open});
+function applyAdventure(packet?: Parameters<typeof dreamAdventure>[0]) {
+  const view=dreamAdventure(packet);
+  adventureMap.apply(view);
+  adventureNav.apply(view);
+  node('[data-testid=open-overview]').textContent=view?.bounds ? 'Mapa Snění' : 'Přehled světa';
+}
 
 const explorer = mountExplorer(send, p => { board?.setQuest(p); retro.setQuest(p); },
   () => gameCanvas.focus({ preventScroll: true }), refreshModeAction);
@@ -165,6 +189,8 @@ function setStatus(next: Status) {
   const online = next === 'online';
   explorer.status(online);
   dream.status(online);
+  adventureNav.online(online && !following);
+  if (!online) adventureMap.close();
   const sessionShown = online || (next === 'reconnecting' && (!!guest?.token || !!account));
   joinForm.hidden = sessionShown;
   presence.hidden = !sessionShown;
@@ -248,7 +274,7 @@ function updateRegionUI() {
   const exit = nearbyGate(map, who);
   const showReturn = !!(who && map?.genesis && !inVillage);
   if (dream.location() && !following) {
-    genesisHint.textContent = 'Snění: otevři zápisník pro polohu postav, brány a návratu.';
+    genesisHint.textContent = 'Snění: vyber si cíl na mapě nebo v deníku.';
   } else if (exit) {
     genesisHint.textContent = `${exit.returning ? 'Návrat' : 'Průchod'} · ${exit.road}: ${gateText(exit)}.`;
   } else if (showReturn) {
@@ -284,6 +310,7 @@ function rememberRegion(region: Region) {
   regions.set(region.id, region);
   board?.setRegion(region);
   retro.setRegion(region);
+  adventureNav.terrain(); adventureMap.refresh();
   if (!region.regionId) refreshAtlas();
   updateRegionUI();
 }
@@ -303,6 +330,8 @@ function setFollowing(id: string) {
   atlas.setPlayers(currentPlayers, self, following);
   board?.follow(following);
   retro.follow(following);
+  adventureNav.online(state==='online' && !following);
+  if (following) adventureMap.close();
   gameCanvas.dataset.followId = following;
   updateRegionUI();
   cameraControls.hidden = !following;
@@ -414,6 +443,7 @@ function showPlayers(players: Player[]) {
   for (const entry of oldRows.values()) entry.remove();
   explorer.position(me);
   dream.position(me);
+  adventureNav.position(me);
   board?.setPlayers(actual, self);
   retro.setPlayers(actual, self);
   if (me && walk.observe(me)) settledStep();
@@ -461,8 +491,10 @@ function cancelReconnect() {
 
 function leaveSession(preserveName = true) {
   explorer.reset();
+  adventureNav.reset();
+  adventureMap.close();
   imagination.close(); civilization.reset(); retro.setCivilization();
-  dream.apply(); board?.setDream(); retro.setDream();
+  dream.apply(); applyAdventure(); board?.setDream(); retro.setDream();
   if (preserveName && guest) nickInput.value = guest.nickname;
   cancelReconnect();
   releaseSocket();
@@ -557,9 +589,9 @@ function connect() {
         persistGuest();
       }
       civilization.reset(); board?.setCivilization(undefined); retro.setCivilization();
-      dream.apply(); board?.setDream(); retro.setDream();
+      dream.apply(); applyAdventure(); board?.setDream(); retro.setDream();
       for (const id of regions.keys()) board?.removeRegion(id);
-      regions.clear(); retro.clearRegions();
+      regions.clear(); retro.clearRegions(); adventureNav.terrain(); adventureMap.refresh();
       const previousMap = map;
       map = packet.world;
       worldOverview = []; atlas.setWorld(map);
@@ -581,7 +613,7 @@ function connect() {
       setStatus('online');
       gameCanvas.focus({ preventScroll: true });
     } else if (packet.type === 'dream') {
-      if (state === 'online') { dream.apply(packet); board?.setDream(packet); retro.setDream(packet); updateRegionUI(); }
+      if (state === 'online') { dream.apply(packet); applyAdventure(packet); board?.setDream(packet); retro.setDream(packet); updateRegionUI(); }
     } else if (packet.type === 'dream_hint') {
       if (state === 'online') showChat(packet.source === 'fallback' ? 'Průvodce · soukromě' : 'Gemma · soukromě', packet.text, 'ai', true);
     } else if (packet.type === 'quest') {

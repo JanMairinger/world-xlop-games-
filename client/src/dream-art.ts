@@ -1,3 +1,4 @@
+import { MOB_ICON } from './adventure-nav';
 import type { DreamActorKind, DreamState, Point } from './protocol';
 
 export type DreamMarker = Point & {
@@ -9,10 +10,12 @@ export function dreamMarkers(state?: DreamState): DreamMarker[] {
   if (!state) return [];
   if (!state.inside) return [{...state.portal,kind:'dream_enter',label:'Vstup do snu'}];
   return [
-    ...state.sites.map(s => ({x:s.x,y:s.y,kind:s.actor.kind,label:s.actor.name})),
+    ...state.sites.map(s => ({x:s.x,y:s.y,kind:s.actor.kind,
+      label:(state.clues.some(c=>c.id===s.id)?'✓ ':MOB_ICON[s.actor.kind]+' ') + s.actor.name})),
     {...state.exit,kind:'dream_exit',label:'Návrat do vesnice'},
     {...state.door,kind:state.open ? 'dream_open' : 'dream_closed',label:state.door.name},
-    {...state.finale,kind:state.resolved ? 'dream_memorial' : 'dream_finale',label:state.resolved ? 'Památka příběhu' : 'Závěr příběhu'},
+    ...(state.open ? [{...state.finale,kind:state.resolved ? 'dream_memorial' as const : 'dream_finale' as const,
+      label:state.resolved ? 'Památka příběhu' : 'Závěr příběhu'}] : []),
   ];
 }
 

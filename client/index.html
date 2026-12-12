@@ -208,27 +208,38 @@
       <dialog class="dream-dialog" id="dream-dialog" data-testid="dream-dialog" aria-labelledby="dream-title">
         <header class="dream-heading">
           <div><p class="eyebrow">◈ Z GEMMINA SNĚNÍ</p><h2 id="dream-title" data-testid="dream-title"></h2></div>
-          <button type="button" class="secondary" data-testid="dream-close" aria-label="Zavřít výpravu">×</button>
+          <button type="button" class="secondary" data-testid="dream-close" aria-label="Zavřít výpravu" autofocus>×</button>
         </header>
-        <p data-testid="dream-progress" class="dream-progress"></p>
-        <details data-testid="dream-story"><summary>Legenda místa</summary><div id="dream-legend"></div></details>
-        <div class="dream-body">
-          <ul data-testid="dream-sites" class="dream-sites" aria-label="Místa s důležitými stopami"></ul>
-          <ul data-testid="dream-clues" class="dream-clues" aria-label="Známé stopy"></ul>
-          <fieldset id="dream-runes" hidden>
-            <legend>Vlož tři runy ve správném pořadí</legend>
-            <div class="dream-buttons" id="dream-symbols"></div>
-            <p data-testid="dream-sequence" aria-live="polite"></p>
-            <div class="dream-buttons">
-              <button type="button" class="secondary" data-testid="dream-clear">Vymazat</button>
-              <button type="button" class="primary" data-testid="dream-solve">Zkusit otevřít</button>
+        <div class="dream-journal-scroll">
+          <section class="dream-task" aria-labelledby="dream-task-heading">
+            <h3 id="dream-task-heading">Aktuální úkol</h3>
+            <p data-testid="dream-current-task"></p>
+            <p data-testid="dream-progress" class="dream-progress"></p>
+            <div class="dream-buttons" data-testid="dream-nav-controls" hidden>
+              <button type="button" class="secondary" data-testid="dream-nav-map">Mapa dobrodružství</button>
+              <div class="dream-buttons" data-testid="dream-suggestions"></div>
+              <button type="button" class="secondary dream-target" data-testid="dream-nav-nearest" hidden></button>
             </div>
-          </fieldset>
-          <p data-testid="dream-message" class="dream-message" aria-live="polite" hidden></p>
-        </div>
-        <div class="dream-buttons">
-          <button type="button" class="primary" data-testid="dream-primary" hidden></button>
-          <button type="button" class="secondary" data-testid="dream-return" hidden>Vrátit se do vesnice</button>
+          </section>
+          <div class="dream-buttons dream-nearby-actions">
+            <button type="button" class="primary" data-testid="dream-primary" hidden></button>
+            <button type="button" class="secondary" data-testid="dream-return" hidden>Vrátit se do vesnice</button>
+          </div>
+          <div class="dream-body">
+            <ul data-testid="dream-sites" class="dream-sites" aria-label="Místa s důležitými stopami"></ul>
+            <ul data-testid="dream-clues" class="dream-clues" aria-label="Známé stopy"></ul>
+            <fieldset id="dream-runes" hidden>
+              <legend>Vlož tři runy ve správném pořadí</legend>
+              <div class="dream-buttons" id="dream-symbols"></div>
+              <p data-testid="dream-sequence" aria-live="polite"></p>
+              <div class="dream-buttons">
+                <button type="button" class="secondary" data-testid="dream-clear">Vymazat</button>
+                <button type="button" class="primary" data-testid="dream-solve">Zkusit otevřít</button>
+              </div>
+            </fieldset>
+            <p data-testid="dream-message" class="dream-message" aria-live="polite" hidden></p>
+          </div>
+          <details data-testid="dream-story"><summary>Legenda místa</summary><div id="dream-legend" data-testid="dream-legend"></div></details>
         </div>
       </dialog>
     </main>
