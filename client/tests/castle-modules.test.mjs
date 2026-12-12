@@ -115,5 +115,7 @@ test('detail kit gives the gateway, courtyard and hall relief without filling th
     assert.ok(facade.some(m=>m.material==='crest'));
     assert.equal(castlePaving(config.x+31,config.y+33,config),'crest');
     assert.equal(castlePaving(config.x+31,config.y+15,config),'crest');
+    const [,inner]=modules(config,28,10,'#');
+    assert.ok(inner.some(m=>m.material==='crest'&&m.z>config.y+11));
   }
 });

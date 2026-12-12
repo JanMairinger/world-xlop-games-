@@ -163,6 +163,19 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
           horizontal ? .57 : .27,horizontal ? .27 : .57,
           s.curtain+.65,'stone',s.curtain+.12);
     }
+    // Inner north wall faces the hall. The focal wall behind the finale
+    // should read as a room, not as the unadorned back of the curtain.
+    if (lz===wall.north && inRange(lx,22,41)) {
+      box(0,.49,1.02,.16,.51,'gravel',.31);
+      box(0,.47,1.02,.11,2.52,'gravel',2.40);
+      if (lx%4===0) {
+        box(0,.53,.73,.11,2.33,'crest',.82);
+        box(0,.54,.91,.12,2.40,'timber',2.28);
+      } else if (lx%4===2) {
+        box(0,.46,.22,.21,2.39,'gravel',.51);
+        box(0,.49,.35,.24,.68,'stone',.38,'gravel');
+      }
+    }
     if ((horizontal? lx : lz)%5===0) {
       // Raised stone pilaster and plinth give the long curtain a readable rhythm.
       box(horizontal?0:exterior,horizontal?exterior:0,

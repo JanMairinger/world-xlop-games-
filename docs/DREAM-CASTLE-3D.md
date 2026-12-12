@@ -13,7 +13,7 @@ V Snění uvidíš hrad už od návratového průchodu. Zvedá se nad cestou a n
 
 - **Brána:** stupňované kamenné ostění, patky pilířů a zavěšený prapor. Mříž stále zvedá původní hádanka a po otevření zůstávají všechny vnitřní detaily nad průchodem.
 - **Opevnění:** pravidelné kamenné pilastry člení dlouhé stěny, římsy a prapory zvýrazňují vstup a nárožní věže. Měsíc a věž tvoří znak hradu.
-- **Nádvoří a síň:** odlišné obruby dláždění, znak uprostřed nádvoří, prapory na čele síně a viditelný dřevěný strop s příčnými trámy. Jde o výtvarné moduly stávajícího půdorysu, ne o novou mapu nebo další patro.
+- **Nádvoří a síň:** odlišné obruby dláždění, znak uprostřed nádvoří, prapory na čele síně a výzdoba zadní stěny za závěrem příběhu; viditelný dřevěný strop s příčnými trámy. Jde o výtvarné moduly stávajícího půdorysu, ne o novou mapu nebo další patro.
 
 Vše vzniká ve stejných 3D blocích jako původní hrad a znak využívá poslední volné políčko původního atlasu. Přibyly vrcholy geometrie, ne nové textury, samostatná kreslicí volání, požadavky na síť, AI nebo změny uloženého světa. Vzdálená zjednodušená silueta se nemění.
 
