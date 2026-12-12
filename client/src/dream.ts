@@ -1,5 +1,5 @@
 import './dream-journal.css';
-import { dreamSiteIds, type DreamSiteId, type DreamState, type Point } from './protocol';
+import { dreamSiteIds, type DreamCombatState, type DreamSiteId, type DreamState, type Point } from './protocol';
 
 const siteIcon = { grove:'♣', cave:'◒', chapel:'◇', courtyard:'▦' };
 const actorLabel = { ghost:'duch', fairy:'víla', animal:'zvíře' };
@@ -12,7 +12,7 @@ export type DreamJournalNavigation = {
 };
 
 export function mountDream(send: (message: object) => boolean, stop: () => void, focus: () => void,
-                           refreshAction: () => void, nav?: DreamJournalNavigation) {
+                           refreshAction: () => void, nav?: DreamJournalNavigation, useTraining?: () => boolean) {
   const panel = present<HTMLDialogElement>('dream-dialog');
   const opener = present<HTMLButtonElement>('open-dream');
   const proxy = present<HTMLButtonElement>('mode-dream');
@@ -25,6 +25,9 @@ export function mountDream(send: (message: object) => boolean, stop: () => void,
   const navControls = present('dream-nav-controls');
   const mapShortcut = present<HTMLButtonElement>('dream-nav-map');
   const statusText = present('dream-progress');
+  const trainingControls = present('dream-training-controls');
+  const training = present<HTMLButtonElement>('dream-training');
+  const trainingNote = present('dream-training-note');
   const story = document.querySelector<HTMLElement>('#dream-legend')!;
   const sites = present<HTMLUListElement>('dream-sites');
   const clues = present<HTMLUListElement>('dream-clues');
@@ -202,6 +205,7 @@ export function mountDream(send: (message: object) => boolean, stop: () => void,
     close();
     if (!nav.openMap() && online) focus();
   });
+  training.addEventListener('click', () => { if (!trainingControls.hidden && useTraining?.()) close(); });
   primary.addEventListener('click', () => {
     const action = primaryAction();
     if (action && send(action.action) && action.close) close();
@@ -215,6 +219,16 @@ export function mountDream(send: (message: object) => boolean, stop: () => void,
   }
 
   return {
+    training(next?: DreamCombatState['training']) {
+      trainingControls.hidden = !next;
+      if (!next) return;
+      const active=next==='active';
+      const label=active?'Ukončit trénink':next==='complete'?'Znovu bojovat':'Tréninková aréna';
+      const note=active?'Tento pokus je dočasný. Relikvii i příběh už máš uložené.':
+        'Soukromý trénink proti deseti strážcům. Bez nové odměny a bez změn příběhu.';
+      if (training.textContent!==label) training.textContent=label;
+      if (trainingNote.textContent!==note) trainingNote.textContent=note;
+    },
     apply(next?: DreamState) {
       if (state?.inside !== next?.inside || state?.open !== next?.open) sequence.length = 0;
       state = next;

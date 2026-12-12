@@ -790,7 +790,7 @@ export function makeRetroRenderer(parent: HTMLElement, world: World, onLoss: () 
               }
             }
             const p=combat.chest, sample=terrain.sample(p.x,p.y);
-            if (sample && (p.x-position.x)**2+(p.y-position.y)**2<=cap.distance**2) {
+            if (combat.training!=='active' && combat.training!=='complete' && sample && (p.x-position.x)**2+(p.y-position.y)**2<=cap.distance**2) {
               if (layout && sample.raised) treasuryArch(chestWriter,p.x+.5,p.y+.5,sample.relief);
               treasureChest(chestWriter,p.x+.5,p.y+.5,sample.relief,combat.phase);
               if (combat.phase==='fight') actorSprite(dst,p.x+.5,p.y+.5,.4,'combatLock',sample.relief+.53);

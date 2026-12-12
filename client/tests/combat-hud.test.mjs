@@ -18,7 +18,7 @@ class Element {
   replaceChildren(text) { this.textContent = text; this.updates++; }
 }
 
-function setup(t) {
+function setup(t,confirmTraining) {
   globalThis.document = {
     createElement: () => new Element(),
     createTextNode: (text) => text,
@@ -27,7 +27,8 @@ function setup(t) {
   const host = new Element(), sent = [];
   let changes = 0, swings = 0;
   const hud = mountCombat(host, {
-    send: packet => sent.push(packet),
+    send: packet => { sent.push(packet); },
+    confirmTraining,
     swing: () => { swings++; },
     changed: () => { changes++; },
   });
@@ -104,4 +105,26 @@ test('engine loadout switches by key, key F is contextual and accepted hits driv
   assert.equal(swings(),1);
   hud.apply({...start,loadout:{...loadout,weapon:'auto',ammo:7},event:'hit',seq:2});
   assert.equal(swings(),1);
+});
+
+test('training is optional, requires confirmation, and does not offer treasure', t => {
+  let confirmed=false;
+  const {hud, sent, contents} = setup(t,()=>confirmed);
+  const loadout = {weapon:'sword',ammo:12,reserve:72,reloading:false,guarding:false};
+  hud.apply({...start,loadout});
+  assert.equal(hud.useTraining(),false);
+  hud.apply({...start,loadout,phase:'claimed',kills:10,training:'ready'});
+  assert.equal(hud.useTraining(),false);
+  assert.deepEqual(sent,[]);
+  confirmed=true;
+  assert.equal(hud.useTraining(),true);
+  assert.deepEqual(sent,[{type:'dream_training_start',confirmed:true}]);
+  hud.apply({...start,loadout,training:'active'});
+  assert.match(contents('objective').textContent,/Bez odměny/);
+  assert.equal(hud.useTraining(),true);
+  assert.deepEqual(sent.at(-1),{type:'dream_training_stop'});
+  hud.apply({...start,loadout,phase:'claimed',kills:10,training:'complete',message:'Trénink dokončen.'});
+  hud.position(start.chest);
+  assert.equal(hud.nearby(),undefined);
+  assert.match(contents('objective').textContent,/Trénink dokončen/);
 });

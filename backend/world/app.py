@@ -99,6 +99,8 @@ class Peer:
     dream_combat: bool = False
     combat_engine: bool = False
     combat: CombatEncounter | None = None
+    combat_training: bool = False
+    training: CombatEncounter | None = None
     combat_at: deque[float] = field(default_factory=deque)
     dream_progress: DreamProgress = field(default_factory=DreamProgress)
     dream_at: deque[float] = field(default_factory=deque)
@@ -454,12 +456,18 @@ class Hub:
             elif kind == "chat":
                 await self.chat(peer, data)
             elif kind=="dream_combat_enable" and peer.dream and self.dream.combat_enabled and (
-                set(data)=={"type"} or self.dream.combat_engine and set(data)=={"type","engine"} and data["engine"] is True
+                set(data)=={"type"} or (
+                    self.dream.combat_engine and data.get("engine") is True and
+                    (set(data)=={"type","engine"} or set(data)=={"type","engine","arena"} and data["arena"] is True)
+                )
             ):
                 if not peer.dream_combat:
                     peer.combat_engine = data.get("engine") is True
+                    peer.combat_training = data.get("arena") is True
                     peer.dream_combat = True
                     await self.sync_combat(peer)
+            elif peer.combat_training and kind in ("dream_training_start","dream_training_stop"):
+                self.training_action(peer,data)
             elif peer.dream_combat and (kind in ("dream_strike","dream_claim") or
                     peer.combat_engine and kind in ("dream_equip","dream_reload","dream_guard")):
                 await self.combat_action(peer,data)
@@ -653,7 +661,7 @@ class Hub:
             "type": "welcome", "selfId": player.id,
             **({"resumeToken": token} if token is not None else {}),
             **({"questStage": peer.quest_stage} if peer.quest_stage is not None else {}),
-            **({"dreamCombat":True, **({"combatEngine":True} if self.dream.combat_engine else {})}
+            **({"dreamCombat":True, **({"combatEngine":True,"combatTraining":True} if self.dream.combat_engine else {})}
                if peer.dream and self.dream.combat_enabled else {}),
             "protocolVersion": 1, "worldId": self.world_id,
             "world": {
@@ -748,10 +756,14 @@ class Hub:
         if peer.dream_combat:
             await self.sync_combat(peer)
 
-    def _end_combat(self, peer, *, notify=True):
+    def _pause_combat(self, peer):
         self.combat_active.discard(peer)
         if not self.combat_active:
             self.combat_wake.clear()
+
+    def _end_combat(self, peer, *, notify=True):
+        self._pause_combat(peer)
+        peer.training = None
         if peer.combat is not None:
             peer.combat = None
             if notify:
@@ -768,7 +780,45 @@ class Hub:
             if not claimed and defeated!=FULL_MASK:
                 self.combat_active.add(peer)
                 self.combat_wake.set()
-            peer.send(peer.combat.snapshot(p.x,p.y))
+            self._send_combat(peer)
+
+    def _send_combat(self, peer):
+        encounter = peer.training if peer.training is not None else peer.combat
+        packet = encounter.snapshot(peer.player.x,peer.player.y)
+        if peer.training is not None:
+            completed = encounter.kills == COMBAT_TOTAL
+            packet["training"] = "complete" if completed else "active"
+            if completed:
+                packet["phase"] = "claimed"
+                packet["message"] = "Trénink dokončen. Relikvie zůstává beze změny."
+        elif peer.combat_training and peer.player.kind == "human" and encounter.claimed:
+            packet["training"] = "ready"
+        peer.send(packet)
+
+    def training_action(self, peer, data):
+        if not within_window(peer.combat_at,self.clock(),14,2.0):
+            return
+        player, land, original = peer.player, self.dream.land, peer.combat
+        if not (land and player.kind == "human" and original and original.claimed and
+                peer.dream_progress.opened and inside_castle(land,player.x,player.y)):
+            peer.error("dream_combat_training", "Aréna je dostupná uvnitř hradu po získání relikvie.")
+            return
+        if data["type"]=="dream_training_stop" and set(data)=={"type"}:
+            if peer.training is not None:
+                peer.training = None
+                self._pause_combat(peer)
+                self._send_combat(peer)
+            return
+        if (data["type"]!="dream_training_start" or set(data)!={"type","confirmed"} or
+                data["confirmed"] is not True):
+            peer.error("dream_combat_training", "Nejprve potvrď zahájení tréninku.")
+            return
+        if peer.training is not None and peer.training.kills < COMBAT_TOTAL:
+            return  # Retries cannot refill ammo or revive guards mid-round.
+        peer.training = CombatEncounter(land,engine=True)
+        self.combat_active.add(peer)
+        self.combat_wake.set()
+        self._send_combat(peer)
 
     async def combat_action(self, peer, data):
         now = self.clock()
@@ -783,12 +833,16 @@ class Hub:
                 (kind=="dream_equip" and data.get("weapon") not in ("sword","auto","photon"))):
             peer.error("dream_combat_invalid", "Neplatná bojová akce.")
             return
-        p, encounter = peer.player, peer.combat
+        p, practice = peer.player, peer.training
+        encounter = practice if practice is not None else peer.combat
         if not encounter or not peer.dream_progress.opened or not inside_castle(self.dream.land,p.x,p.y):
             peer.error("dream_combat_unavailable", "Úkol začíná až za otevřenou runovou branou.")
             return
         defeated, claimed = encounter.defeated, encounter.claimed
         if kind=="dream_claim":
+            if practice is not None:
+                peer.error("dream_combat_training", "Trénink nedává další relikvii.")
+                return
             if not encounter.claim(p.x,p.y):
                 peer.error("dream_combat_chest", "Poraž deset strážců a přistup k truhle.")
                 return
@@ -800,7 +854,7 @@ class Hub:
             if not encounter.guard(now): return
         elif encounter.strike(p.x,p.y,now,face) in ("cooldown","unavailable"):
             return
-        if (defeated,claimed)!=(encounter.defeated,encounter.claimed):
+        if practice is None and (defeated,claimed)!=(encounter.defeated,encounter.claimed):
             try:
                 persisted = await self.dream.save_combat(p,encounter)
             except DatabaseError:
@@ -808,13 +862,11 @@ class Hub:
             if not persisted:
                 peer.combat = CombatEncounter(self.dream.land,claimed=claimed,defeated=defeated,engine=peer.combat_engine)
                 peer.error("dream_combat_storage", "Bojový postup se teď nepodařilo uložit.")
-                peer.send(peer.combat.snapshot(p.x,p.y))
+                self._send_combat(peer)
                 return
         if encounter.kills==COMBAT_TOTAL:
-            self.combat_active.discard(peer)
-            if not self.combat_active:
-                self.combat_wake.clear()
-        peer.send(encounter.snapshot(p.x,p.y))
+            self._pause_combat(peer)
+        self._send_combat(peer)
 
     async def combat_loop(self):
         while True:
@@ -822,14 +874,14 @@ class Hub:
             await asyncio.sleep(.2)
             async with self.lock:
                 for peer in tuple(self.combat_active):
-                    encounter, p = peer.combat, peer.player
+                    encounter, p = peer.training or peer.combat, peer.player
                     if encounter is None or p is None or peer.overload.is_set():
                         self._end_combat(peer,notify=False)
                         continue
                     previous = encounter.knockouts
                     if not encounter.tick(p.x,p.y,self.clock()):
                         continue
-                    if encounter.knockouts!=previous:
+                    if peer.training is None and encounter.knockouts!=previous:
                         land = self.dream.land
                         x, y = land.door[0], land.door[1]-1
                         try:
@@ -842,7 +894,7 @@ class Hub:
                             if self.frontier:
                                 self.frontier.sync_actor(p.id)
                             self.broadcast_players()
-                    peer.send(encounter.snapshot(peer.player.x,peer.player.y))
+                    self._send_combat(peer)
 
     async def dream_action(self, peer, data):
         dream = self.dream

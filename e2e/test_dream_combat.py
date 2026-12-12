@@ -28,10 +28,25 @@ LEGACY_COMBAT_CLIENT = """(() => {
 })();"""
 
 
-def reconnect(game):
+NO_TRAINING_CLIENT = """(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+        try {
+            const packet=JSON.parse(data);
+            if (packet.type==='dream_combat_enable') {
+                delete packet.arena; data=JSON.stringify(packet);
+            }
+        } catch {}
+        return send.call(this,data);
+    };
+})();"""
+
+
+def reconnect(game, init_script=None):
     game.page = game.context.new_page()
     game.page.add_init_script(DENY_LOCK)
     game.page.add_init_script(DENY_FULLSCREEN)
+    if init_script: game.page.add_init_script(init_script)
     game.page.on("websocket",game.watch)
     count = len(game.packets)
     game.page.goto(BASE,wait_until="domcontentloaded")
@@ -163,29 +178,33 @@ class CastleCombatAcceptance(unittest.TestCase):
                     return False
                 return abs(dx)+abs(dy)<2 or land.tiles[y+(dy//2)-land.y][x+(dx//2)-land.x] in ".="
 
-            strikes,move_frames=0,0
-            for _ in range(250):
-                active=latest()
-                if active["phase"]!="fight":
-                    break
-                here=pos(a.page)
-                if any(shot_possible(here,point(e)) for e in active["enemies"]):
-                    exchange(swing,{"hit","kill","miss","blocked"})
-                    strikes+=1
-                    a.page.wait_for_timeout(355)
-                    continue
-                routes=[path(land,here,point(e),closed=False) for e in active["enemies"]]
-                best=min(routes,key=len)
-                if not best:
-                    continue
-                # One input and a new snapshot at each step; targets really
-                # move, so a stale full route would be a different test.
-                if (best[0][1],best[0][2])==point(active["chest"]):
-                    alternative=[route for route in routes if route and tuple(route[0][1:])!=point(active["chest"])]
-                    self.assertTrue(alternative,"no route around the locked chest")
-                    best=min(alternative,key=len)
-                walk(a.page,best[:1])
-                move_frames+=1
+            def finish_fight():
+                strikes,move_frames=0,0
+                for _ in range(250):
+                    active=latest()
+                    if active["phase"]!="fight":
+                        break
+                    here=pos(a.page)
+                    if any(shot_possible(here,point(e)) for e in active["enemies"]):
+                        exchange(swing,{"hit","kill","miss","blocked"})
+                        strikes+=1
+                        a.page.wait_for_timeout(355)
+                        continue
+                    routes=[path(land,here,point(e),closed=False) for e in active["enemies"]]
+                    best=min(routes,key=len)
+                    if not best:
+                        continue
+                    # One input and a new snapshot at each step; targets really
+                    # move, so a stale full route would be a different test.
+                    if not active.get("training") and (best[0][1],best[0][2])==point(active["chest"]):
+                        alternative=[route for route in routes if route and tuple(route[0][1:])!=point(active["chest"])]
+                        self.assertTrue(alternative,"no route around the locked chest")
+                        best=min(alternative,key=len)
+                    walk(a.page,best[:1])
+                    move_frames+=1
+                return strikes,move_frames
+
+            strikes,move_frames=finish_fight()
             unlocked=latest()
             self.assertEqual((unlocked["phase"],unlocked["kills"],unlocked["enemies"]),("treasure",10,[]))
             self.assertGreaterEqual(strikes,16 if engine else 20)
@@ -210,7 +229,7 @@ class CastleCombatAcceptance(unittest.TestCase):
 
             last=pos(a.page)
             a.page.close()
-            b.context.close()
+            b.page.close()
             subprocess.run(shlex.split(RESTART),check=True,timeout=90)
             health()
             count=reconnect(a)
@@ -222,6 +241,72 @@ class CastleCombatAcceptance(unittest.TestCase):
             self.assertTrue(restored["open"] and restored["done"] and restored["resolved"])
             self.assertEqual(restored["clues"],clues)
             self.assertEqual(self_id(a.page),a.actor)
+            if engine:
+                second=reconnect(b)
+                a.page.bring_to_front()
+                hud=a.button("combat-hud")
+                expect(hud).to_have_attribute("data-training","ready")
+                a.dialog()
+                journal=a.button("dream-training")
+                expect(journal).to_be_visible()
+                a.page.once("dialog",lambda prompt:prompt.dismiss())
+                journal.tap()
+                expect(hud).to_have_attribute("data-training","ready")
+                self.assertFalse(any(q["type"]=="dream_training_start" for q in a.outgoing))
+                a.page.once("dialog",lambda prompt:prompt.accept())
+                journal.tap()
+                expect(hud).to_have_attribute("data-training","active")
+                expect(a.button("combat-kills")).to_have_text("0/10")
+                click_mode(a.page)
+                switch(a.page,hud=True)
+                for key,weapon in (("2","auto"),("3","photon"),("1","sword")):
+                    a.page.keyboard.press(key)
+                    expect(a.button("combat-toolbar").locator(f"[data-weapon={weapon}]")).to_have_attribute(
+                        "aria-pressed","true")
+                a.page.screenshot(path=OUT/"training-mobile-active.png",animations="disabled")
+                finish_fight()
+                expect(hud).to_have_attribute("data-training","complete")
+                expect(a.button("combat-kills")).to_have_text("10/10")
+                expect(a.button("combat-objective")).to_contain_text("Trénink dokončen")
+                expect(b.button("combat-hud")).to_be_hidden()
+                self.assertFalse(any(q["type"]=="dream_combat" for q in b.packets[second:]))
+                a.page.screenshot(path=OUT/"training-mobile-complete.png",animations="disabled")
+
+                a.page.once("dialog",lambda prompt:prompt.accept())
+                a.button("combat-training").tap()
+                expect(a.button("combat-kills")).to_have_text("0/10")
+                expect(hud).to_have_attribute("data-training","active")
+                self.assertEqual(latest()["loadout"]["ammo"],12)
+                a.button("combat-training").tap()
+                expect(hud).to_have_attribute("data-training","ready")
+                a.page.once("dialog",lambda prompt:prompt.accept())
+                a.button("combat-training").tap()
+                expect(hud).to_have_attribute("data-training","active")
+                walk(a.page,path(land,pos(a.page),(gx,gy),closed=False))
+                expect(hud).to_be_hidden()
+                walk(a.page,path(land,pos(a.page),(gx,gy-1),closed=False))
+                expect(hud).to_have_attribute("data-training","ready")
+                expect(a.button("combat-kills")).to_have_text("10/10")
+                a.page.once("dialog",lambda prompt:prompt.accept())
+                a.button("combat-training").tap()
+                expect(hud).to_have_attribute("data-training","active")
+                a.page.close()
+                b.context.close()
+                subprocess.run(shlex.split(RESTART),check=True,timeout=90)
+                health()
+                count=reconnect(a,NO_TRAINING_CLIENT)
+                expect(a.button("combat-hud")).to_have_attribute("data-phase","claimed")
+                expect(a.button("combat-training")).to_be_hidden()
+                legacy=next(q for q in a.packets[count:] if q["type"]=="dream_combat")
+                self.assertNotIn("training",legacy)
+                self.assertEqual((legacy["kills"],legacy["enemies"]),(10,[]))
+                a.page.close()
+                reconnect(a)
+                expect(a.button("combat-hud")).to_have_attribute("data-training","ready")
+                self.assertEqual(a.packet()["clues"],clues)
+                self.assertTrue(a.packet()["done"])
+                self.assertEqual(self_id(a.page),a.actor)
+                print("training: confirmation, cancellation, repeat, exit, old socket and restart verified",flush=True)
             print(json.dumps({"engine":engine,"strikes":strikes,"fight_steps":move_frames,
                               "kills":10,"private":True,"legacy_story_after_restart":True,
                               "legacy_clues_after_restart":3,"reward_after_restart":True}),flush=True)

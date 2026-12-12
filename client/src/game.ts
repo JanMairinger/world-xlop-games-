@@ -139,7 +139,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
         paint(e.x,e.y,0xe5f59c,.55,.31,.08,.07);
       }
       const {x,y}=combat.chest;
-      if(combat.phase!=='claimed') {
+      if(combat.phase!=='claimed' && !combat.training) {
         paint(x,y,0x4b2c29,.16,.34,.68,.39);
         paint(x,y,0xa46e43,.18,.27,.64,.19);
         paint(x,y,combat.phase==='treasure'?0xffdf83:0xb8a5ba,.43,.40,.15,.18);

@@ -66,6 +66,7 @@ export type DreamCombatState = {
   enemies: (Point & { id: number; hp: number; pose?: GuardPose })[]; chest: Point;
   loadout?: { weapon: CombatWeapon; ammo: number; reserve: number; reloading: boolean; guarding: boolean };
   trail?: Point[];
+  training?: 'ready' | 'active' | 'complete';
   event?: DreamCombatEvent | null; seq?: number; message?: string;
 };
 const combatEvents = ['hit','kill','miss','hurt','ko','claim','equip','guard','parry','blocked','empty','reload','loaded'];
@@ -78,7 +79,7 @@ export type Response =
   | DreamCombatState
   | { type: 'dream_combat_idle' }
   | { type: 'dream_hint'; text: string; source?: 'gemma' | 'fallback' }
-  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; dreamCombat?: boolean; combatEngine?: boolean; players: Player[] }
+  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; dreamCombat?: boolean; combatEngine?: boolean; combatTraining?: boolean; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
   | { type: 'overview'; regions: OverviewRegion[] }
@@ -180,6 +181,9 @@ function combatValid(p: DreamCombatState) {
       boundedInt(p.loadout.reserve,0,72) && typeof p.loadout.reloading==='boolean' &&
       typeof p.loadout.guarding==='boolean' && Array.isArray(p.trail) && p.trail.length<=12 &&
       p.trail.every(pointValid) && (!p.trail.length || p.loadout.weapon==='photon')) &&
+    (p.training===undefined || (!!p.loadout &&
+      (p.training==='active' ? p.phase==='fight' :
+       (p.training==='ready'||p.training==='complete') && p.phase==='claimed'))) &&
     pointValid(p.chest) && Array.isArray(p.enemies) && p.enemies.length===10-p.kills &&
     p.enemies.every(e=>pointValid(e)&&boundedInt(e.id,1,10)&&boundedInt(e.hp,1,2)&&(p.loadout?guardPoses.includes(e.pose!):e.pose===undefined)) &&
     new Set(p.enemies.map(e=>e.id)).size===p.enemies.length &&
@@ -243,6 +247,7 @@ export function parsePacket(value: unknown): Response | null {
           (packet.resumeToken === undefined || typeof packet.resumeToken === 'string') &&
           (packet.dreamCombat === undefined || typeof packet.dreamCombat === 'boolean') &&
           (packet.combatEngine === undefined || (packet.dreamCombat === true && packet.combatEngine === true)) &&
+          (packet.combatTraining === undefined || (packet.combatEngine === true && packet.combatTraining === true)) &&
           (packet.questStage === undefined || boundedInt(packet.questStage, 0, 3)) && world &&
           boundedInt(world.width, 1, 100) &&
           boundedInt(world.height, 1, 100) && boundedInt(world.tileSize, 1, 40) && tilesValid(world) &&
