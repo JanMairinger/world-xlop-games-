@@ -11,7 +11,7 @@ const atlasSize = 128, cell = 32, stride = 6;
 const textureNames = ['grass', 'path', 'water', 'stone', 'timber', 'roof', 'tree', 'gate',
   'guest', 'mayor', 'sign', 'ember', 'moss', 'moon', 'ai-ember', 'ai-moon', 'ai-moss',
   'forest','meadow','gravel','marsh','sand','snow','mystic','snowtree','fog','return',
-  'spring','bloom','pebble','seed','quest'] as const;
+  'spring','bloom','pebble','seed','quest','crest'] as const;
 // 8 atlas columns × 4 rows, including spare cells. WebGL 1 power-of-two.
 const atlasWidth = 256;
 type Texture = typeof textureNames[number] | DreamActorKind;
@@ -125,6 +125,18 @@ function atlasCanvas() {
       paintGateway(g, 32, name === 'return');
     } else if (name === 'fog') {
       pixel('#2b2b40',0,0,32,32);
+    } else if (name === 'crest') {
+      // Woven violet cloth with a gold moon and a silver tower. The last
+      // unused atlas cell keeps the original texture allocation unchanged.
+      pixel('#392945',0,0,32,32); pixel('#59395c',2,1,28,30);
+      pixel('#a77c52',2,1,2,30); pixel('#a77c52',28,1,2,30);
+      for (let x=6;x<28;x+=5) pixel('#644566',x,1,1,30);
+      pixel('#deb471',12,4,9,2); pixel('#deb471',9,6,6,2);
+      pixel('#deb471',8,8,4,4); pixel('#deb471',10,12,5,2);
+      pixel('#deb471',13,14,9,2);
+      pixel('#b8a4c6',11,20,10,8);
+      for (const x of [10,15,20]) pixel('#e8d8e9',x,18,3,3);
+      pixel('#57435f',15,24,2,4); pixel('#a77c52',6,29,20,1);
     } else if (name === 'quest') {
       smallIcons.forEach((icon, j) => {
         g.save(); g.translate((j%2)*16,Math.floor(j/2)*16);
@@ -234,6 +246,11 @@ function castleEmitter(w: Writer): CastleEmit {
   return {
     box(x,z,width,depth,top,material,cap,base) {
       box(w,x,z,width,depth,top,material,cap,base);
+      if (base !== undefined && material==='timber' && width>=1 && depth>=.15) {
+        // Only the hall ceiling and its crossbeams need a visible underside.
+        const l=x-width/2,r=x+width/2,n=z-depth/2,s=z+depth/2;
+        quad(w,[l,base,n],[r,base,n],[r,base,s],[l,base,s],material,.56);
+      }
     },
     roof(x,z,width,depth,base,peak,material) {
       const l=x-width/2, r=x+width/2, n=z-depth/2, t=z+depth/2;

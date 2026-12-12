@@ -98,3 +98,22 @@ test('chunk-owned detail stays bounded even in the heaviest castle section', () 
     }
   }
 });
+
+test('detail kit gives the gateway, courtyard and hall relief without filling the route', () => {
+  for (const style of ['citadel','spire','bastion']) {
+    const config={...layout,style,open:true};
+    const [,gate]=modules(config,31,38,'=');
+    assert.ok(gate.some(m=>m.material==='crest'&&m.z>config.y+39));
+    assert.ok(gate.filter(m=>m.material==='gravel').length>=6);
+    assert.ok(gate.every(m=>m.base>=floor+2.09));
+    const [,jamb]=modules(config,30,38,'#');
+    assert.ok(jamb.some(m=>m.material==='gravel'&&m.base<floor+.05));
+    const [,hall]=modules(config,31,19,'=');
+    assert.ok(hall.some(m=>m.material==='timber'&&m.d===.18&&m.base>floor+2.4));
+    assert.ok(hall.every(m=>m.base>floor+2.4));
+    const [,facade]=modules(config,31,22,'=');
+    assert.ok(facade.some(m=>m.material==='crest'));
+    assert.equal(castlePaving(config.x+31,config.y+33,config),'crest');
+    assert.equal(castlePaving(config.x+31,config.y+15,config),'crest');
+  }
+});

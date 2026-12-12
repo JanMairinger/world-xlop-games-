@@ -5,7 +5,7 @@
  */
 
 export type CastleStyle = 'citadel' | 'spire' | 'bastion';
-export type CastleMaterial = 'stone' | 'timber' | 'roof' | 'path' | 'mystic' | 'gravel';
+export type CastleMaterial = 'stone' | 'timber' | 'roof' | 'path' | 'mystic' | 'gravel' | 'crest';
 export type CastleLayout = {
   x: number; y: number; style: CastleStyle; open: boolean;
   // Optional absolute platform level for a future footprint using the same kit.
@@ -50,13 +50,16 @@ function cap(emit: CastleEmit, x: number, z: number, span: number,
 
 // A different paving rhythm distinguishes the courtyard from the approach and
 // the great hall. Keep the original route visually legible over both surfaces.
-export function castlePaving(x: number, z: number, layout: CastleLayout): 'path' | 'gravel' | undefined {
+export function castlePaving(x: number, z: number, layout: CastleLayout): 'path' | 'gravel' | 'crest' | undefined {
   const lx = x-layout.x, lz = z-layout.y;
   if (inRange(lx,keep.west,keep.east) && inRange(lz,keep.north,keep.south)) {
+    if ((lx===31 || lx===32) && (lz===14 || lz===15)) return 'crest';
     return (lx+lz)%2 ? 'path' : 'gravel';
   }
   if (inRange(lx,wall.west+3,wall.east-3) && inRange(lz,30,wall.south-1)) {
-    return (lx-31)**2<=4 || lz===33 ? 'path' : 'gravel';
+    if (lx===31 && lz===33) return 'crest';
+    if (Math.abs(lx-31)===3 || lz===33) return 'path';
+    return (lx-31)**2<=4 ? 'path' : 'gravel';
   }
 }
 
@@ -78,8 +81,15 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
     // Bridge the gate opening above head height, plus a recessed vault; its
     // flanking towers are independent modules anchored to their own tiles.
     box(0,0,1.02,1.32,s.gatehouse,'stone',2.45);
-    box(0,.69,1.04,.2,2.77,'gravel',2.48);
-    box(0,.69,.34,.11,3.55,'roof',2.74);
+    // Stepped voussoirs form a pointed arch over both sides of the tunnel.
+    // The stone frame is always higher than the retracted portcullis.
+    for (const side of [-1,1]) {
+      box(0,side*.69,.92,.19,2.66,'gravel',2.36);
+      box(0,side*.71,.62,.18,2.91,'gravel',2.60);
+      box(0,side*.73,.31,.16,3.17,'gravel',2.85);
+    }
+    box(0,.70,.57,.10,4.37,'crest',3.31);
+    box(0,.71,.67,.10,4.45,'timber',4.33);
     const bottom = layout.open ? 2.1 : .03;
     const top = layout.open ? 2.45 : 2.18;
     for (const n of [-.32,-.16,0,.16,.32]) box(n,.31,.053,.085,top,'timber',bottom);
@@ -93,7 +103,13 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
   const gateTower = lz===wall.south && (lx===29 || lx===30 || lx===32 || lx===33);
   if (tile==='#' && (corner || gateTower)) {
     const height = gateTower ? s.gatehouse+.7 : s.tower;
-    box(0,0,1,1,height,'stone',0,'gravel');
+    if (outer) {
+      // Shorter masonry courses avoid stretching the same brick up a tower.
+      const mid=height*.48;
+      box(0,0,1,1,mid,'stone',0,'gravel');
+      box(0,0,.98,.98,height,'stone',mid,'gravel');
+      box(0,0,1.035,1.035,mid+.14,'gravel',mid-.05);
+    } else box(0,0,1,1,height,'stone',0,'gravel');
     if (outer) {
       // Buttress and inset-looking slate slit sit outside the window wall,
       // but never at floor level beyond the already nonwalkable tile.
@@ -101,6 +117,17 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
       const az = lz===wall.north ? -.51 : lz===wall.south ? .51 : 0;
       box(ax,az,ax ? .17 : .37,az ? .17 : .37,height+.22,'gravel',height-.14);
       box(ax*.99,az*.99,ax ? .035 : .16,az ? .035 : .16,height-.95,'roof',height-1.8);
+    }
+    if (lz===wall.south && (lx===29 || lx===33 || lx===17 || lx===46)) {
+      box(0,.48,.73,.11,height-.19,'gravel',height-.39);
+      box(0,.53,.49,.09,height-1.10,'crest',height-2.28);
+      box(0,.55,.13,.12,height-2.52,'timber',height-2.75);
+    }
+    if (gateTower && (lx===30 || lx===32)) {
+      const inner=lx===30 ? .36 : -.36;
+      box(inner,.51,.22,.21,2.46,'gravel',.01);
+      box(inner,.51,.29,.26,.23,'stone',.01,'gravel');
+      box(inner,.51,.30,.23,2.51,'stone',2.29,'gravel');
     }
     const cornerAnchor = corner && (lx===wall.west+1 || lx===wall.east-1) &&
       (lz===wall.north+1 || lz===wall.south-1);
@@ -124,7 +151,8 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
   }
 
   if (tile==='#' && outer) {
-    box(0,0,1,1,s.curtain,'stone');
+    box(0,0,1,1,s.curtain*.53,'stone');
+    box(0,0,1,1,s.curtain,'stone',s.curtain*.53);
     const horizontal = lz===wall.north || lz===wall.south;
     const exterior = lz===wall.south || lx===wall.east ? .38 : -.38;
     box(horizontal ? 0 : exterior,horizontal ? exterior : 0,
@@ -134,6 +162,13 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
       box(horizontal ? 0 : exterior,horizontal ? exterior : 0,
           horizontal ? .57 : .27,horizontal ? .27 : .57,
           s.curtain+.65,'stone',s.curtain+.12);
+    }
+    if ((horizontal? lx : lz)%5===0) {
+      // Raised stone pilaster and plinth give the long curtain a readable rhythm.
+      box(horizontal?0:exterior,horizontal?exterior:0,
+          horizontal?.32:.29,horizontal?.29:.32,s.curtain-.23,'gravel',0);
+      box(horizontal?0:exterior,horizontal?exterior:0,
+          horizontal?.45:.31,horizontal?.31:.45,.35,'stone',0,'gravel');
     }
     return true;
   }
@@ -149,6 +184,13 @@ export function castleTile(emit: CastleEmit, x: number, z: number, floor: number
       box(0,0,1,1,s.hall+.15,'stone',0,'gravel');
     } else {
       box(0,0,1,1,s.hall+.19,'timber',s.hall-.05);
+    }
+    if (lz===keep.south && (lx===26 || lx===31 || lx===36)) {
+      box(0,.52,.52,.08,s.hall+2.01,'crest',s.hall+.56);
+      box(0,.52,.64,.12,s.hall+2.10,'timber',s.hall+1.98);
+    }
+    if (inRange(lx,keep.west+1,keep.east-1) && (lz===15 || lz===19)) {
+      box(0,0,1.02,.18,s.hall-.04,'timber',s.hall-.23);
     }
     if (facade) {
       const v = gableSide ? (lz===keep.south ? .38 : -.38) : 0;

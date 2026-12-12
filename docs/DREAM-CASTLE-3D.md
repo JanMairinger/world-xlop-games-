@@ -9,9 +9,19 @@ V Snění uvidíš hrad už od návratového průchodu. Zvedá se nad cestou a n
 - Uložený legendární plán, raster, souřadnice, runy ani pokrok se nepřepisují. Stejná cesta vede ke všem dosavadním svědkům, bráně, závěru i návratovému průchodu. Nový profil výšek je navázán na původní mapu a každý sousední tah má rozdíl nejvýš jeden krok. Mění se vzhled a výška terénu, ne průchodnost nebo podlahová dispozice stávající výpravy.
 - Možnost pro **nový** návrh: v oddělené laboratoři lze přidat `--castle` k `tools/dream_smoke.py`. Gemma může vybrat jednu ze tří schválených sad podle významu místa a legendy. Nenavrhuje výšková čísla, kód ani souřadnice. Uložený A1 svět bez samostatného výběru dostane sadu odvozenou od svého původního biomu. Kvůli nové architektuře se na stávajícím světě model nespouští. Rozšířený formát je otestován se simulovanou odpovědí; nový výstup ze skutečné Gemmy 4 se při tomto úkolu neověřoval.
 
+## Druhá výtvarná úprava
+
+- **Brána:** stupňované kamenné ostění, patky pilířů a zavěšený prapor. Mříž stále zvedá původní hádanka a po otevření zůstávají všechny vnitřní detaily nad průchodem.
+- **Opevnění:** pravidelné kamenné pilastry člení dlouhé stěny, římsy a prapory zvýrazňují vstup a nárožní věže. Měsíc a věž tvoří znak hradu.
+- **Nádvoří a síň:** odlišné obruby dláždění, znak uprostřed nádvoří, prapory na čele síně a viditelný dřevěný strop s příčnými trámy. Jde o výtvarné moduly stávajícího půdorysu, ne o novou mapu nebo další patro.
+
+Vše vzniká ve stejných 3D blocích jako původní hrad a znak využívá poslední volné políčko původního atlasu. Přibyly vrcholy geometrie, ne nové textury, samostatná kreslicí volání, požadavky na síť, AI nebo změny uloženého světa. Vzdálená zjednodušená silueta se nemění.
+
 ## Snímky ze hry
 
 [Výhled na PC](dream-castle-3d/desktop-panorama.webp) · [Přístup v emulovaném mobilním režimu](dream-castle-3d/mobile-approach.webp). Pořízeno přímo ve hře, se syntetickou výpravou.
+
+Přímé porovnání brány ve stejném záběru: [před úpravou](dream-castle-3d/mobile-gate-before.webp) · [detailnější ostění, prapory a členění zdiva](dream-castle-3d/mobile-gate-details.webp). Oba snímky v dotykové emulaci 844 × 390.
 
 ## Nároky
 
@@ -22,5 +32,7 @@ Terénní výšky se přidávají jen ke známým blokům uvnitř Snění. Loká
 Jednotkové testy jsou v `client/tests/` a `backend/tests/`. Hra se ověřuje v odděleném PostgreSQL a Chromium s původní syntetickou výpravou: emulovaný dotyk, výhled na hrad od portálu, chůze do kopce, rozhlížení bez pohybových paketů, blokovaná brána, správné runy, nádvoří a síň, dokončení ve 3D i 2D a restart s nenarušenou identitou a postupem. CI ukládá snímky v artefaktu `dream-engine-evidence`. Běh ve SwiftShaderu simuluje zařízení; neudává FPS fyzického Samsungu.
 
 V jednom měřeném desktopovém pohledu od vstupu (Chromium SwiftShader) měl obraz 7 kreslicích volání a 6 detailních bloků s celkem asi 127 KiB samostatných mesh bufferů, mimo texturu, vzdálenou siluetu a renderovací plochy. Nejde o zátěžové maximum ani měření fyzického zařízení.
+
+Měřený pohled na bránu před a po druhé úpravě: 11 kreslicích volání a 12 bloků v obou případech. Samostatné GPU mesh buffery 295 920 → 334 944 bajtů (nárůst 38,1 KiB) při stejném režimu, poloze vůči bráně a úhlu kamery. Jde o jeden snímek ve SwiftShaderu, ne o FPS nebo spotřebu na fyzickém telefonu.
 
 Není potřeba databázová migrace. Případný návrat po budoucím schváleném nasazení vrátí pouze předchozí obraz API a webu; DB, Bridge ani uložený postup se nevracejí. Starý klient může dál používat stejnou mapu a průchody bez zobrazení nové výšky.
