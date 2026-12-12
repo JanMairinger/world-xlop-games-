@@ -10,7 +10,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from .dream_blueprint import author_with_metrics
+from .dream_blueprint import author_with_metrics, split_blueprint
 from .dream_land import BITS, SLOTS, SIZE, candidates, compile_land, footprint
 
 LOG = logging.getLogger("uvicorn.error.dream")
@@ -93,14 +93,14 @@ class DreamState:
                 )
             """)
             row = await (await conn.execute("""
-                SELECT x,y,seed,blueprint,raster_sha,resolved FROM xlop_dream WHERE world_id=%s
+                SELECT x,y,seed,blueprint,raster_sha,resolved,author_metrics FROM xlop_dream WHERE world_id=%s
             """,(self.world,))).fetchone()
         if row:
-            x,y,seed,plan,digest,self.resolved = row
+            x,y,seed,plan,digest,self.resolved,metrics = row
             cells = footprint(self.engine,x,y)
             if not cells or any(self.engine.dna(r) is None for r in cells):
                 raise RuntimeError("Published Dream has no valid committed footprint")
-            land = compile_land(plan,x,y,seed)
+            land = compile_land(plan,x,y,seed,castle=metrics.get("castle"))
             if raster_digest(land) != digest:
                 raise RuntimeError("Dream compiler version does not reproduce the saved raster")
             self.engine.install_dream(land)
@@ -109,6 +109,12 @@ class DreamState:
     async def publish(self, plan, seed, source, metrics=None):
         """Publication and four immutable cell admissions are one transaction."""
         admitted = []
+        plan, design = split_blueprint(plan)
+        evidence = dict(metrics or {})
+        if design:
+            evidence["castle"] = design
+        else:
+            evidence.pop("castle",None)
         async with await self.store.connect() as conn:
             await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 810406))",(self.world,))
             saved = await (await conn.execute("SELECT 1 FROM xlop_dream WHERE world_id=%s",(self.world,))).fetchone()
@@ -125,11 +131,11 @@ class DreamState:
                     break
             else:
                 raise ValueError("Dream cannot overwrite committed terrain")
-            land = compile_land(plan,x,y,seed)
+            land = compile_land(plan,x,y,seed,castle=design)
             await conn.execute("""
                 INSERT INTO xlop_dream(world_id,version,x,y,seed,source,blueprint,raster_sha,author_metrics)
                 VALUES (%s,1,%s,%s,%s,%s,%s,%s,%s)
-            """,(self.world,x,y,seed,source,Jsonb(land.plan),raster_digest(land),Jsonb(metrics or {})))
+            """,(self.world,x,y,seed,source,Jsonb(land.plan),raster_digest(land),Jsonb(evidence)))
             for r in cells:
                 dna = dict(self.engine.prepare(r,None),biome=land.plan["biome"])
                 await conn.execute("""
@@ -238,6 +244,7 @@ class DreamState:
                            for s in sites if progress.clues & BITS[s["slot"]]]}
         if inside:
             result.update(area=xy((land.x,land.y))|{"width":SIZE,"height":SIZE},
+                          castle={"version":1,"style":land.style},
                           exit=xy(land.exit), door=xy(land.door)|{"name":land.plan["gate"]},
                           finale=xy(land.point(land.finale)),
                           sites=[{"id":s["slot"],"name":s["name"],"kind":s["kind"],

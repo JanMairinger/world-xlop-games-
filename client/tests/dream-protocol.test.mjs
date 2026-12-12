@@ -32,3 +32,16 @@ test('dream accepts at most one bounded clue per role and a single bounded hint'
     {type:'dream_hint',text:'Hledej u studny.',source:'fallback'});
   assert.equal(parse({type:'dream_hint',text:'x'.repeat(481)}), null);
 });
+
+test('castle manifests and relief accept only bounded versioned inputs', () => {
+  const castle = {version:1,style:'spire'};
+  assert.deepEqual(parse({...inside,castle})?.castle,castle);
+  assert.equal(parse({...inside,castle:{...castle,style:'arbitrary'}}),null);
+  assert.equal(parse({...inside,castle:{...castle,height:1000}}),null);
+  assert.equal(parse({...outside,castle}),null);
+  const region = {type:'region',region:{id:'dream0',regionId:'dream',version:3,x:-64,y:-64,
+    width:8,height:8,tiles:Array(8).fill('........'),heights:Array(8).fill('01234569')}};
+  assert.ok(parsePacket(JSON.stringify(region)));
+  assert.equal(parsePacket(JSON.stringify({...region,region:{...region.region,heights:Array(8).fill('123XX567')}})),null);
+  assert.equal(parsePacket(JSON.stringify({...region,region:{...region.region,heights:Array(7).fill('01234569')}})),null);
+});

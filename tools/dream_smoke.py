@@ -19,9 +19,10 @@ def main():
     parser.add_argument("--url", default="http://127.0.0.1:11434")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--seed", required=True, help="Opaque public creative seed; no private data")
+    parser.add_argument("--castle", action="store_true", help="Ask the model for a validated modular castle kit, too.")
     args = parser.parse_args()
     try:
-        plan, metrics = asyncio.run(author_with_metrics(args.url, args.seed, args.model))
+        plan, metrics = asyncio.run(author_with_metrics(args.url, args.seed, args.model, castle=args.castle))
     except (ValueError, DreamAuthorError) as error:
         parser.exit(1, f"Dream Engine: {error}\n")
     print(json.dumps(metrics, ensure_ascii=False), file=sys.stderr)
