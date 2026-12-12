@@ -244,7 +244,8 @@ def test_castle_stream_crosses_only_its_own_seams_with_bounded_mesh_packets():
 
 
 def test_combat_opt_in_migration_preserves_existing_story_and_private_claim(database,monkeypatch):
-    from world.dream_combat import CombatEncounter, FULL_MASK
+    from world.combat_engine import FULL_MASK
+    from world.dream_combat import CombatEncounter
     store,_=database
 
     async def verify():

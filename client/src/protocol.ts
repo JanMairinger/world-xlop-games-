@@ -54,14 +54,21 @@ export type DreamState = { type: 'dream'; title: string; legend: [string, string
   open: boolean; done: boolean; resolved?: boolean; clues: DreamClue[]; message?: string } &
   ({ inside: false; area?: never; castle?: never; exit?: never; sites?: never; door?: never; finale?: never } | { inside: true; area: Point & GenesisBounds; castle?: DreamCastle; exit: Point;
     sites: [DreamSite, DreamSite, DreamSite]; door: Point & { name: string }; finale: Point });
-export type DreamCombatEvent = 'hit' | 'kill' | 'miss' | 'hurt' | 'ko' | 'claim';
+export const combatWeapons = ['sword','auto','photon'] as const;
+export type CombatWeapon = typeof combatWeapons[number];
+export const guardPoses = ['idle','walk','guard','windup','attack','hit'] as const;
+export type GuardPose = typeof guardPoses[number];
+export type DreamCombatEvent = 'hit' | 'kill' | 'miss' | 'hurt' | 'ko' | 'claim' |
+  'equip' | 'guard' | 'parry' | 'blocked' | 'empty' | 'reload' | 'loaded';
 export type DreamCombatState = {
   type: 'dream_combat'; phase: 'fight' | 'treasure' | 'claimed';
   hp: number; kills: number; total: 10;
-  enemies: (Point & { id: number; hp: number })[]; chest: Point;
+  enemies: (Point & { id: number; hp: number; pose?: GuardPose })[]; chest: Point;
+  loadout?: { weapon: CombatWeapon; ammo: number; reserve: number; reloading: boolean; guarding: boolean };
+  trail?: Point[];
   event?: DreamCombatEvent | null; seq?: number; message?: string;
 };
-const combatEvents = ['hit','kill','miss','hurt','ko','claim'];
+const combatEvents = ['hit','kill','miss','hurt','ko','claim','equip','guard','parry','blocked','empty','reload','loaded'];
 export type QuestStage = 0 | 1 | 2 | 3;
 export type Response =
   | { type: 'quest'; stage: QuestStage }
@@ -71,7 +78,7 @@ export type Response =
   | DreamCombatState
   | { type: 'dream_combat_idle' }
   | { type: 'dream_hint'; text: string; source?: 'gemma' | 'fallback' }
-  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; dreamCombat?: boolean; players: Player[] }
+  | { type: 'welcome'; world: World; selfId: string; resumeToken?: string; questStage?: QuestStage; dreamCombat?: boolean; combatEngine?: boolean; players: Player[] }
   | { type: 'players'; players: Player[] }
   | { type: 'region'; region: Region }
   | { type: 'overview'; regions: OverviewRegion[] }
@@ -168,8 +175,13 @@ const dreamText = (t: unknown, length: number): t is string =>
 function combatValid(p: DreamCombatState) {
   return p.total===10 && boundedInt(p.hp,1,6) && boundedInt(p.kills,0,10) &&
     (p.kills<10 ? p.phase==='fight' : p.phase==='treasure'||p.phase==='claimed') &&
+    (p.loadout===undefined ? p.trail===undefined && !combatEvents.slice(6).includes(p.event ?? '') :
+      !!p.loadout && combatWeapons.includes(p.loadout.weapon) && boundedInt(p.loadout.ammo,0,12) &&
+      boundedInt(p.loadout.reserve,0,72) && typeof p.loadout.reloading==='boolean' &&
+      typeof p.loadout.guarding==='boolean' && Array.isArray(p.trail) && p.trail.length<=12 &&
+      p.trail.every(pointValid) && (!p.trail.length || p.loadout.weapon==='photon')) &&
     pointValid(p.chest) && Array.isArray(p.enemies) && p.enemies.length===10-p.kills &&
-    p.enemies.every(e=>pointValid(e)&&boundedInt(e.id,1,10)&&boundedInt(e.hp,1,2)) &&
+    p.enemies.every(e=>pointValid(e)&&boundedInt(e.id,1,10)&&boundedInt(e.hp,1,2)&&(p.loadout?guardPoses.includes(e.pose!):e.pose===undefined)) &&
     new Set(p.enemies.map(e=>e.id)).size===p.enemies.length &&
     (p.event==null||combatEvents.includes(p.event)) &&
     (p.seq===undefined||boundedInt(p.seq,0,Number.MAX_SAFE_INTEGER)) &&
@@ -230,6 +242,7 @@ export function parsePacket(value: unknown): Response | null {
         return Array.isArray(packet.players) && typeof packet.selfId === 'string' &&
           (packet.resumeToken === undefined || typeof packet.resumeToken === 'string') &&
           (packet.dreamCombat === undefined || typeof packet.dreamCombat === 'boolean') &&
+          (packet.combatEngine === undefined || (packet.dreamCombat === true && packet.combatEngine === true)) &&
           (packet.questStage === undefined || boundedInt(packet.questStage, 0, 3)) && world &&
           boundedInt(world.width, 1, 100) &&
           boundedInt(world.height, 1, 100) && boundedInt(world.tileSize, 1, 40) && tilesValid(world) &&

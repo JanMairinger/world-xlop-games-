@@ -35,6 +35,8 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
     private civic?: Phaser.GameObjects.Graphics;
     private dreamInk?: Phaser.GameObjects.Graphics;
     private combatInk?: Phaser.GameObjects.Graphics;
+    private photon?: Phaser.GameObjects.Arc;
+    private photonMotion?: Phaser.Tweens.Tween;
     private dreamParts: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[] = [];
     private questMark?: Phaser.GameObjects.Graphics;
     private scriptedMayor?: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
@@ -79,6 +81,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       this.questMark = this.add.graphics().setDepth(5);
       this.dreamInk = this.add.graphics().setDepth(6);
       this.combatInk = this.add.graphics().setDepth(8);
+      this.photon = this.add.circle(0,0,size*.14,0xbafcff).setDepth(9).setVisible(false);
       this.drawQuest();
       this.ready = true;
       this.drawCivilization();
@@ -97,6 +100,22 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       graphics.lineStyle(2, 0xffd88f, .95).strokeRect(questPoint.x * size + 2, questPoint.y * size + 2, size - 4, size - 4);
     }
 
+    clearPhoton() {
+      this.photonMotion?.remove();
+      this.photonMotion=undefined;
+      this.photon?.setVisible(false);
+    }
+
+    firePhoton(path: readonly Point[]) {
+      const first=path[0], last=path.at(-1), bolt=this.photon;
+      if (!first || !last || !bolt || !this.game.loop.running) return;
+      this.clearPhoton();
+      const p=centerTile(first), q=centerTile(last);
+      bolt.setPosition(p.x,p.y).setVisible(true).setAlpha(1);
+      this.photonMotion=this.tweens.add({targets:bolt,x:q.x,y:q.y,alpha:.3,duration:190,
+        onComplete:()=>{bolt.setVisible(false);this.photonMotion=undefined;}});
+    }
+
     drawCombat() {
       const g=this.combatInk;
       g?.clear();
@@ -104,6 +123,15 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       const paint=(x:number,y:number,color:number,l:number,t:number,w:number,h:number)=>
         g.fillStyle(color,1).fillRect((x+l)*size,(y+t)*size,w*size,h*size);
       for (const e of combat.enemies) {
+        if (e.pose) {
+          paint(e.x,e.y,0x26354f,.19,.57,.62,.22);
+          paint(e.x,e.y,e.pose==='hit'?0xffaaa1:0x9caec6,.31,.43,.38,.31);
+          paint(e.x,e.y,0xc0cddd,.31,.19,.38,.29);
+          paint(e.x,e.y,0x202c44,.34,.29,.32,.08);
+          paint(e.x,e.y,e.pose==='guard'?0xe2bc72:0xd9edff,e.pose==='guard'?.22:.72,.27,
+            e.pose==='guard'?.49:.1,e.pose==='guard'?.10:.38);
+          continue;
+        }
         paint(e.x,e.y,0x2a2335,.19,.57,.62,.22);
         paint(e.x,e.y,0x745a5e,.31,.43,.38,.31);
         paint(e.x,e.y,0x94ae59,.31,.19,.38,.29);
@@ -440,7 +468,11 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       scene.drawCivilization();
     },
     setQuest(point) { questPoint = point; scene.drawQuest(); },
-    setCombat(next) { combat=next; scene.drawCombat(); },
+    setCombat(next) {
+      if (!next) scene.clearPhoton();
+      else if (next.trail?.length && next.seq!==combat?.seq) scene.firePhoton(next.trail);
+      combat=next; scene.drawCombat();
+    },
     setDream(next) {
       const signature = JSON.stringify([next?.area,next?.castle,dreamMarkers(next)]);
       if (signature === dreamSignature) return;
@@ -450,7 +482,7 @@ export function makeBoard(parent: HTMLElement, world: World, showLore: (item: Lo
       if (!game.isBooted) return;
       game.input.enabled = active;
       if (active) { scene.snapActors(); game.loop.wake(); }
-      else game.loop.sleep();
+      else { scene.clearPhoton(); game.loop.sleep(); }
     },
     destroy() {
       observer.disconnect();

@@ -23,3 +23,15 @@ test('reward state and leaving combat keep the legacy frames independent',()=>{
   assert.equal(parse({type:'dream_combat_idle',session:'unexpected'}),null);
   assert.deepEqual(parse({type:'players',players:[]}),{type:'players',players:[]});
 });
+
+test('engine caps photon paths, known poses and ammunition independently of legacy combat', () => {
+  const frame={type:'dream_combat',phase:'fight',total:10,kills:9,hp:6,
+    enemies:[{id:7,x:0,y:0,hp:2,pose:'windup'}],chest:{x:-2,y:4},event:'blocked',seq:2,
+    trail:[{x:0,y:0}],loadout:{weapon:'photon',ammo:11,reserve:60,reloading:false,guarding:false}};
+  const parse=p=>parsePacket(JSON.stringify(p));
+  assert.deepEqual(parse(frame),frame);
+  assert.equal(parse({...frame,trail:Array(13).fill({x:0,y:0})}),null);
+  assert.equal(parse({...frame,loadout:{...frame.loadout,ammo:13}}),null);
+  assert.equal(parse({...frame,loadout:{...frame.loadout,weapon:'auto'}}),null);
+  assert.equal(parse({...frame,enemies:[{...frame.enemies[0],pose:'forged'}]}),null);
+});

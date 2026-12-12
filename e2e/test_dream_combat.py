@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import unittest
@@ -9,7 +10,7 @@ import unittest
 from playwright.sync_api import expect, sync_playwright
 from retro_browser import CHROMIUM, DENY_LOCK, RETRO, switch, walk
 from test_dream_play import BASE, BLUEPRINT, DENY_FULLSCREEN, EXEC, OUT, RESTART, Game, health, path, point
-from test_game_mode import click_mode
+from test_game_mode import click_mode, touches
 from test_multiplayer import expect_pos, pos, self_id
 
 
@@ -92,13 +93,15 @@ class CastleCombatAcceptance(unittest.TestCase):
             click_mode(a.page)
             switch(a.page,hud=True)
             walk(a.page,path(land,pos(a.page),(gx,gy-1),closed=False))
+            engine=os.getenv("XLOP_E2E_COMBAT_ENGINE")=="1"
             swing=a.button("mode-action")
             canvas=a.button(RETRO)
             expect(a.button("retro-combat-sword")).to_be_visible(timeout=12000)
             expect(canvas).to_have_attribute("data-retro-combat-phase","fight")
             expect(a.button("combat-kills")).to_have_text("0/10")
             expect(a.button("combat-hp")).to_have_text("6/6")
-            a.page.screenshot(path=OUT/"combat-mobile-courtyard.png",animations="disabled")
+            tag="engine" if engine else "combat"
+            a.page.screenshot(path=OUT/f"{tag}-mobile-courtyard.png",animations="disabled")
 
             def latest():
                 return next(q for q in reversed(a.packets) if q["type"]=="dream_combat")
@@ -115,6 +118,44 @@ class CastleCombatAcceptance(unittest.TestCase):
                     button.tap()
                 return json.loads(response.value)
 
+            if engine:
+                self.assertEqual(latest()["loadout"]["weapon"],"sword")
+                self.assertEqual(len(latest()["enemies"]),10)
+                self.assertTrue(all(e["pose"] for e in latest()["enemies"]))
+                kit=a.button("retro-combat-sword")
+                toolbar=a.button("combat-toolbar")
+                expect(toolbar).to_be_visible()
+                expect(a.button("combat-enemy-label")).to_have_text("Strážci")
+                equip=lambda kind: toolbar.locator(f"[data-weapon={kind}]")
+                self.assertEqual(exchange(equip("auto"),{"equip"})["loadout"]["weapon"],"auto")
+                expect(kit).to_have_attribute("data-weapon","auto")
+
+                # A physically held touch on the same Action control sends
+                # repeated, server-paced game shots; release must stop it.
+                bounds=swing.bounding_box()
+                finger=round(bounds["x"]+bounds["width"]/2),round(bounds["y"]+bounds["height"]/2)
+                cdp = a.context.new_cdp_session(a.page)
+                touches(cdp,"touchStart",finger)
+                expect(a.button("combat-loadout")).to_have_text(
+                    re.compile(r"^(?:10|[0-9])/12"),timeout=4000)
+                touches(cdp,"touchEnd")
+                a.page.wait_for_timeout(120)
+                remaining=latest()["loadout"]["ammo"]
+                a.page.wait_for_timeout(450)
+                self.assertEqual(latest()["loadout"]["ammo"],remaining)
+                self.assertTrue(exchange(a.button("combat-alt"),{"reload"})["loadout"]["reloading"])
+                expect(a.button("combat-loadout")).to_have_text(
+                    re.compile(r"^12/12 · rezerva (?!72)"),timeout=4000)
+
+                self.assertEqual(exchange(equip("photon"),{"equip"})["loadout"]["weapon"],"photon")
+                expect(kit).to_have_attribute("data-weapon","photon")
+                shot=exchange(swing,{"hit","kill","miss"})
+                self.assertTrue(0 < len(shot["trail"]) <= 12)
+                a.page.screenshot(path=OUT/"engine-mobile-photon.png",animations="disabled")
+                self.assertEqual(exchange(equip("sword"),{"equip"})["loadout"]["weapon"],"sword")
+                self.assertTrue(exchange(a.button("combat-alt"),{"guard"})["loadout"]["guarding"])
+                a.page.wait_for_timeout(1250)
+
             def shot_possible(start,target):
                 x,y=start
                 dx,dy=target[0]-x,target[1]-y
@@ -129,7 +170,7 @@ class CastleCombatAcceptance(unittest.TestCase):
                     break
                 here=pos(a.page)
                 if any(shot_possible(here,point(e)) for e in active["enemies"]):
-                    exchange(swing,{"hit","kill","miss"})
+                    exchange(swing,{"hit","kill","miss","blocked"})
                     strikes+=1
                     a.page.wait_for_timeout(355)
                     continue
@@ -147,7 +188,7 @@ class CastleCombatAcceptance(unittest.TestCase):
                 move_frames+=1
             unlocked=latest()
             self.assertEqual((unlocked["phase"],unlocked["kills"],unlocked["enemies"]),("treasure",10,[]))
-            self.assertGreaterEqual(strikes,20)
+            self.assertGreaterEqual(strikes,16 if engine else 20)
             self.assertFalse(any(q["type"]=="dream_combat" for q in b.packets))
             expect(canvas).to_have_attribute("data-retro-combat-phase","treasure")
             expect(a.button("combat-kills")).to_have_text("10/10")
@@ -157,10 +198,10 @@ class CastleCombatAcceptance(unittest.TestCase):
             tx,ty=point(unlocked["chest"])
             walk(a.page,path(land,pos(a.page),(tx,ty+1),closed=False))
             expect(swing).to_be_enabled()
-            a.page.screenshot(path=OUT/"combat-mobile-treasure.png",animations="disabled")
+            a.page.screenshot(path=OUT/f"{tag}-mobile-treasure.png",animations="disabled")
             claimed=exchange(swing,{"claim"})
             self.assertEqual((claimed["phase"],claimed["kills"]),("claimed",10))
-            a.page.screenshot(path=OUT/"combat-mobile-reward.png",animations="disabled")
+            a.page.screenshot(path=OUT/f"{tag}-mobile-reward.png",animations="disabled")
             self.assertTrue(a.packet()["open"] and a.packet()["done"] and a.packet()["resolved"])
             self.assertEqual(a.packet()["clues"],clues)
             after_rejoin={q["type"] for q in a.outgoing[original_actions:]}
@@ -181,6 +222,6 @@ class CastleCombatAcceptance(unittest.TestCase):
             self.assertTrue(restored["open"] and restored["done"] and restored["resolved"])
             self.assertEqual(restored["clues"],clues)
             self.assertEqual(self_id(a.page),a.actor)
-            print(json.dumps({"strikes":strikes,"fight_steps":move_frames,
+            print(json.dumps({"engine":engine,"strikes":strikes,"fight_steps":move_frames,
                               "kills":10,"private":True,"legacy_story_after_restart":True,
                               "legacy_clues_after_restart":3,"reward_after_restart":True}),flush=True)

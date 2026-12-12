@@ -50,3 +50,14 @@
 @media (prefers-reduced-motion: reduce) {
   .combat-hud, .combat-hud * { animation: none; transition: none; }
 }
+.combat-toolbar:not([hidden]) { display: grid; gap: .2rem; }
+.combat-toolbar [role=group] { display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem; }
+.combat-toolbar button {
+  pointer-events: auto; touch-action: manipulation;
+  color: #fff3d2; background: #282440; border: 1px solid #806c6c;
+  border-radius: .2rem; min-height: 34px; padding: .18rem .42rem; font: inherit;
+}
+.combat-toolbar button[aria-pressed=true] { border-color: #ffe193; background: #52404d; }
+.combat-toolbar button:disabled { opacity: .55; }
+.combat-toolbar button:focus-visible { outline: 2px solid #8ce8ff; }
+@media (any-pointer: coarse) { .combat-toolbar button { min-height: 42px; } }

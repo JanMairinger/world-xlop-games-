@@ -10,6 +10,8 @@ export function mountGameMode(options: {
   stop: () => void;
   steer: (direction?: Direction) => void;
   action: () => void;
+  startFire?: () => boolean;
+  stopFire?: () => void;
   unlockLook?: () => boolean;
   suspendLook?: () => void;
 }) {
@@ -44,7 +46,7 @@ export function mountGameMode(options: {
   let online = false;
   let panel: Panel | undefined;
   let pointer: number | undefined;
-  let actionPointer: number | undefined;
+  let actionPointer: number | undefined, firingPointer: number | undefined;
   let handledAction: number | undefined;
   let direction: Direction | undefined;
   let centerX = 0, centerY = 0, radius = 1;
@@ -222,11 +224,20 @@ export function mountGameMode(options: {
   // on browsers that deliver one. Ordinary mouse/keyboard clicks stay native.
   action.addEventListener('pointerdown', event => {
     handledAction = undefined;
+    if (firingPointer!==undefined) return;
+    if (event.button===0 && active && online && !panel && options.startFire?.()) {
+      firingPointer=event.pointerId; action.setPointerCapture(event.pointerId); return;
+    }
     if (event.pointerType === 'touch' && (pointer !== undefined || !event.isPrimary)) {
       actionPointer = event.pointerId;
     }
   });
+  function releaseFire(event: PointerEvent) {
+    if (event.pointerId!==firingPointer) return false;
+    firingPointer=undefined; options.stopFire?.(); return true;
+  }
   action.addEventListener('pointerup', event => {
+    if (releaseFire(event)) { handledAction=event.pointerId; return; }
     if (actionPointer !== event.pointerId) return;
     actionPointer = undefined;
     handledAction = event.pointerId;
@@ -234,16 +245,18 @@ export function mountGameMode(options: {
     if (event.clientX >= rect.left && event.clientX <= rect.right &&
         event.clientY >= rect.top && event.clientY <= rect.bottom) runAction();
   });
+  action.addEventListener('lostpointercapture',releaseFire);
   action.addEventListener('pointercancel', event => {
+    releaseFire(event);
     if (actionPointer === event.pointerId) actionPointer = undefined;
   });
   action.addEventListener('click', event => {
     if (event instanceof PointerEvent && event.pointerId === handledAction) return;
     runAction();
   });
-  window.addEventListener('blur', () => { actionPointer = undefined; });
+  window.addEventListener('blur', () => { actionPointer = firingPointer = undefined; options.stopFire?.(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) actionPointer = undefined;
+    if (document.hidden) { actionPointer = firingPointer = undefined; options.stopFire?.(); }
   });
   for (const proxy of document.querySelectorAll<HTMLButtonElement>('[data-mode-proxy]')) {
     proxy.addEventListener('click', () => {
@@ -282,7 +295,8 @@ export function mountGameMode(options: {
       if (panel) setPanel(undefined); else leave();
     } else if (event.code === 'KeyE' && !panel && !event.repeat && !event.altKey && !event.ctrlKey &&
                !event.metaKey && !(event.target as HTMLElement).matches(editor)) {
-      action.click();
+      if (!options.startFire?.()) action.click();
+      event.preventDefault();
     }
   });
 

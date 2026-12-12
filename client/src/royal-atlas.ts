@@ -1,5 +1,5 @@
 /** Royal Edition art: one shared pixel atlas; no photos, extra sampler or live lights. */
-export const ROYAL_ATLAS = {width:256,height:256,skyTop:192} as const;
+export const ROYAL_ATLAS = {width:256,height:256,skyTop:224} as const;
 export const ROYAL_TEXTURES = ['royalStone','royalTrim','royalRoof','royalBanner','royalGlass','royalFlame','royalPaving','royalPine'] as const;
 type RoyalTexture = typeof ROYAL_TEXTURES[number];
 
