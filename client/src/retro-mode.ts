@@ -14,6 +14,7 @@ export function mountRetro(options: {
   feedback: (text: string) => void;
   blocksLook: () => boolean;
   action: () => void;
+  cameraChanged?: (active:boolean,heading:number)=>void;
 }) {
   const root = document.documentElement;
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-retro-toggle]')];
@@ -108,6 +109,7 @@ export function mountRetro(options: {
     observer.disconnect();
     const converted = renderer;
     renderer = undefined;
+    if (converted) options.cameraChanged?.(false,0);
     converted?.destroy();
     previous = target = position = undefined;
     delete root.dataset.retroView;
@@ -130,6 +132,7 @@ export function mountRetro(options: {
     if (nextYaw === heading && nextPitch === pitch) return;
     heading = nextYaw;
     pitch = nextPitch;
+    options.cameraChanged?.(true,heading);
     queue();
   }
 
@@ -187,7 +190,7 @@ export function mountRetro(options: {
       for (const region of options.regions()) view.setRegion(region);
       view.setOverlays(civilization, quest);
       view.setDream(dream);
-      heading = pitch = 0; frameTime = travelStart = -Infinity;
+      heading = pitch = 0; options.cameraChanged?.(true,heading); frameTime = travelStart = -Infinity;
       position = target = { x: avatar.x, y: avatar.y };
       root.dataset.retroView = 'true';
       controls(view.canvas);

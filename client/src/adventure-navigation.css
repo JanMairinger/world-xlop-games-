@@ -1,0 +1,27 @@
+.adventure-guidance {
+  position:absolute; z-index:4; inset: .65rem auto auto 50%; transform:translateX(-50%);
+  display:flex; gap:.52rem; align-items:center; max-width:min(63%,24rem);
+  background:#161925f2; color:#f4e7ff; border:1px solid #8874a7;
+  padding:.29rem .42rem .29rem .55rem; font-size:.78rem;
+  pointer-events:none; line-height:1.26;
+}
+.adventure-guidance[hidden],.adventure-witness-name[hidden] {display:none}
+.adventure-guide-content {min-width:0;display:grid;gap:.12rem}
+.adventure-guide-content strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adventure-direction {color:#ffd58b;font:bold 1.53rem/1 monospace;display:grid;place-items:center;min-width:1.37rem}
+.adventure-guide-distance,.adventure-guide-mode {color:#d8cee9}
+.adventure-guide-mode {font-size:.69rem}
+.adventure-guide-mode:empty {display:none}
+.adventure-target-clear {pointer-events:auto;background:#29233c;color:#fff4fc;border:1px solid #6b5887;
+  min-width:1.9rem;min-height:1.9rem;padding:0 .2rem;margin-left:auto;font-size:1.1rem}
+.adventure-witness-name {
+  position:absolute;z-index:3;inset:auto auto 17% 50%;transform:translateX(-50%);
+  margin:0;padding:.28rem .5rem;pointer-events:none; max-width:76%;text-align:center;
+  color:#fff5da;background:#231b31ef;border:1px solid #b0926f;font-size:.81rem
+}
+[data-game-mode] .adventure-guidance {top:calc(var(--mode-upper) + var(--mode-bar) + .28rem)}
+[data-game-mode] .adventure-target-clear {min-width:2.25rem;min-height:2.25rem}
+[data-game-mode] .adventure-witness-name {bottom:13%}
+@media (max-width:560px) {
+  .adventure-guidance {top:3.35rem;max-width:86%}
+}

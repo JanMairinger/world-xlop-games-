@@ -1,0 +1,43 @@
+.dream-dialog[open] {
+  --dream-target-size: 44px;
+  box-sizing: border-box;
+  width: min(41rem, calc(100vw - 1rem));
+  max-width: none;
+  max-height: min(85vh, 42rem);
+  max-height: min(85dvh, 42rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: clamp(.55rem, 2vw, 1rem);
+}
+.dream-heading { flex: 0 0 auto; align-items: center; padding-bottom: .35rem; }
+.dream-heading .eyebrow { margin: 0; }
+.dream-heading h2 { overflow-wrap: anywhere; }
+.dream-journal-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.dream-journal-scroll > * + * { margin-top: .5rem; }
+.dream-task { border: 1px solid #62547e; background: #23223b; padding: .5rem .65rem; }
+.dream-task h3 { font-size: .8rem; color: #ecd7ff; margin: 0 0 .25rem; }
+.dream-task p { margin: 0 0 .3rem; }
+.dream-task [data-testid=dream-current-task] { font-weight: 700; }
+.dream-task .dream-progress { font-size: .9rem; }
+.dream-dialog button, .dream-dialog summary { min-height: var(--dream-target-size); }
+.dream-dialog summary { align-content: center; }
+.dream-dialog :focus-visible { outline: 2px solid #ffd88f; outline-offset: -2px; }
+.dream-dialog [hidden] { display: none; }
+.dream-nearby-actions:has(> button:not([hidden])) { margin-bottom: .5rem; }
+.dream-sites { list-style: none; padding: 0; display: grid; gap: .35rem; margin: 0; }
+.dream-sites li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; border: 1px solid #62547e; padding: .4rem .55rem; }
+.dream-sites li div { min-width: 0; }
+.dream-sites li span { display: block; }
+.dream-site-place { color: #cfc2dd; }
+.dream-site-visited { color: #a7ebc7; }
+.dream-site-missing { color: #ffddaa; }
+.dream-target { text-align: left; }
+.dream-target[aria-pressed=true] { border-color: #ffd88f; color: #ffd88f; }
+.dream-dialog .dream-buttons button { max-width: 100%; }
+@media (orientation: landscape) and (max-height: 550px) {
+  .dream-dialog[open] { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
+  .dream-heading h2 { font-size: 1.15rem; margin: .15rem 0; }
+  .dream-heading .eyebrow { display: none; }
+  .dream-sites li { padding-block: .2rem; }
+}

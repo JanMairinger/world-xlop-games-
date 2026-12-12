@@ -1,0 +1,16 @@
+{
+  "guided_steps": {
+    "2D": 22,
+    "3D": 4
+  },
+  "viewport": [
+    844,
+    390
+  ],
+  "renderer": "Chromium SwiftShader",
+  "raf_p95_ms": 16.7,
+  "raf_scope": "40 idle intervals, guide visible; not device FPS",
+  "model": "mock",
+  "clues": 3,
+  "return_verified": true
+}

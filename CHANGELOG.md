@@ -1,5 +1,9 @@
 # Změny XLOP WORLD
 
+## Připravované: Navigace dobrodružstvím
+
+- Snění má interaktivní mapu a mobilní deník, označené svědky a průchody, směrovku se vzdáleností ve 3D a navigaci zpět do Gemma Village. [Ovládání a testy](docs/ADVENTURE-NAVIGATION.md).
+
 ## Připravované: modulární hrad ve 3D
 
 - Snění dostalo výškový terén, vysoké hradby, výrazné věže, průchozí nádvoří a hlavní síň. [Architektura, ověření a návrat](docs/DREAM-CASTLE-3D.md).
